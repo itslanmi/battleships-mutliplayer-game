@@ -14,7 +14,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -23,6 +22,7 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.model.PlayerNames;
 
 public class PreGameScreen extends ScreenAdapter {
@@ -85,7 +85,6 @@ public class PreGameScreen extends ScreenAdapter {
         table.defaults().pad(20);
 
         TextureRegion backgroundRegion = gameplayAtlas.findRegion(RegionNames.BACKGROUND);
-        table.setBackground(new TextureRegionDrawable(backgroundRegion));
 
         Label titleLabel = new Label("Pre-Game Setup", skin, "title");
         table.add(titleLabel).colspan(2).center().padBottom(20).row();
@@ -133,9 +132,8 @@ public class PreGameScreen extends ScreenAdapter {
         table.add(buttonTable).colspan(2).center().padTop(20);
 
         table.center();
-        table.setFillParent(true);
         table.pack();
 
-        return table;
+        return Palette.onCard(skin, table, backgroundRegion);
     }
 }

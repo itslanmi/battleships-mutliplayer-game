@@ -14,7 +14,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -28,6 +27,7 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 
 public class LeaderboardScreen extends ScreenAdapter {
 
@@ -87,7 +87,6 @@ public class LeaderboardScreen extends ScreenAdapter {
         table.defaults().pad(20).width(600);
 
         TextureRegion backgroundRegion = gameplayAtlas.findRegion(RegionNames.BACKGROUND);
-        table.setBackground(new TextureRegionDrawable(backgroundRegion));
 
         TextButton backButton = new TextButton("Back", skin, "round");
         backButton.addListener(new ClickListener() {
@@ -135,10 +134,9 @@ public class LeaderboardScreen extends ScreenAdapter {
 
         table.add(buttonTable);
         table.center();
-        table.setFillParent(true);
         table.pack();
 
-        return table;
+        return Palette.onCard(skin, table, backgroundRegion);
     }
 
     private static class PlayerScore {

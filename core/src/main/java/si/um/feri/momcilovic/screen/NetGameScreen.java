@@ -8,12 +8,10 @@ import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.Group;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 
@@ -26,7 +24,9 @@ import si.um.feri.momcilovic.model.ShipType;
 import si.um.feri.momcilovic.net.NetSession;
 import si.um.feri.momcilovic.ui.BoardLayout;
 import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.ui.ScreenFrame;
+import si.um.feri.momcilovic.ui.TargetBoard;
 
 /**
  * The LAN battle. Each machine only knows its own fleet; shots and results travel over the connection.
@@ -49,10 +49,10 @@ public class NetGameScreen extends ScreenAdapter {
     private TextureAtlas atlas;
 
     private final int[][] attack = new int[10][10];   // 0 unknown, 1 miss, 2 hit
-    private final Image[][] attackCells = new Image[10][10];
-    private final Image[][] incomingCells = new Image[10][10];
-    private Group attackGroup;
+    private TargetBoard attackBoard;
+    private TargetBoard incomingBoard;
     private Group ownGroup;
+    private int shipsSunk;
     private TextureRegionDrawable hitDrawable;
     private TextureRegionDrawable missDrawable;
 
@@ -64,6 +64,7 @@ public class NetGameScreen extends ScreenAdapter {
     private float timer;
     private float leaveTimer = -1;
 
+    private Label shipsLeftLabel;
     private Label bannerLabel, timerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
 
     public NetGameScreen(MomcilovicBattleshipGame game, NetSession session) {
@@ -119,7 +120,10 @@ public class NetGameScreen extends ScreenAdapter {
         }
 
         boolean showOwn = Gdx.input.isKeyPressed(Input.Keys.TAB);
-        attackGroup.setVisible(!showOwn);
+        attackBoard.setVisible(!showOwn);
+        if (showOwn) {
+            attackBoard.hideAim();
+        }
         ownGroup.setVisible(showOwn);
         viewLabel.setText(showOwn ? "Showing: your fleet" : "Showing: enemy waters\nHold TAB to see your fleet");
         updateLabels();
@@ -151,7 +155,7 @@ public class NetGameScreen extends ScreenAdapter {
                     startMyTurn();
                     break;
                 case "LEAVE":
-                    statusLabel.setText("Opponent left the game.");
+                    setStatus("Opponent left the game.", Palette.DANGER);
                     gameOver = true;
                     leaveTimer = 3f;
                     return true;
@@ -175,18 +179,16 @@ public class NetGameScreen extends ScreenAdapter {
         Fleet.ShotResult result = session.fleet.receiveShot(r, c);
         if (!result.isValid()) return; // off the board or repeated shot: ignore
         oppShots++;
-        Image cell = incomingCells[r][c];
-        cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
-        cell.getColor().a = 1;
+        incomingBoard.reveal(r, c, result.isHit());
         session.connection.send("RESULT " + r + " " + c + (result.isHit() ? " HIT" : " MISS") + (result == Fleet.ShotResult.SUNK ? " SUNK" : ""));
         if (result.isHit()) {
             oppHits++;
-            statusLabel.setText(result == Fleet.ShotResult.SUNK ? "Your ship was sunk!" : "Your ship was hit!");
+            setStatus(result == Fleet.ShotResult.SUNK ? "Your ship was sunk!" : "Your ship was hit!", Palette.DANGER);
             if (oppHits == TOTAL_HITS) {
                 finish(false);
             }
         } else {
-            statusLabel.setText("Opponent missed.");
+            setStatus("Opponent missed. Your turn!", Palette.GOOD);
             startMyTurn();
         }
     }
@@ -196,18 +198,19 @@ public class NetGameScreen extends ScreenAdapter {
         if (r < 0 || c < 0) return;
         myShots++;
         attack[r][c] = hit ? 2 : 1;
-        Image cell = attackCells[r][c];
-        cell.setDrawable(hit ? hitDrawable : missDrawable);
-        cell.getColor().a = 1;
+        attackBoard.reveal(r, c, hit);
         if (hit) {
             myHits++;
-            statusLabel.setText(sunk ? "You sunk a ship!" : "Hit! Shoot again.");
+            if (sunk) {
+                shipsSunk++;
+            }
+            setStatus(sunk ? "You sank a ship! Shoot again." : "Hit! Shoot again.", Palette.ACCENT);
             timer = turnDuration;
             if (myHits == TOTAL_HITS) {
                 finish(true);
             }
         } else {
-            statusLabel.setText("Miss.");
+            setStatus("Miss.", Palette.TEXT);
             myTurn = false;
             timer = turnDuration;
         }
@@ -224,14 +227,18 @@ public class NetGameScreen extends ScreenAdapter {
             if (myTurn && !awaitingResult) {
                 session.connection.send("PASS");
                 myTurn = false;
-                statusLabel.setText("Out of time - turn passed.");
+                setStatus("Out of time - turn passed.", Palette.DANGER);
             }
             timer = turnDuration;
         }
     }
 
+    private boolean canShoot(int r, int c) {
+        return myTurn && !awaitingResult && !gameOver && attack[r][c] == 0;
+    }
+
     private void fire(int r, int c) {
-        if (!myTurn || awaitingResult || gameOver || attack[r][c] != 0) return;
+        if (!canShoot(r, c)) return;
         awaitingResult = true;
         session.connection.send("SHOT " + r + " " + c);
     }
@@ -256,7 +263,18 @@ public class NetGameScreen extends ScreenAdapter {
         grid.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
         frame.content.addActor(grid);
 
-        attackGroup = new Group();
+        attackBoard = new TargetBoard(skin, hitDrawable, missDrawable, new TargetBoard.Listener() {
+            @Override
+            public boolean canShoot(int row, int col) {
+                return NetGameScreen.this.canShoot(row, col);
+            }
+
+            @Override
+            public void shoot(int row, int col) {
+                fire(row, col);
+            }
+        });
+        incomingBoard = new TargetBoard(skin, hitDrawable, missDrawable, null);
         ownGroup = new Group();
         ownGroup.setVisible(false);
 
@@ -267,40 +285,16 @@ public class NetGameScreen extends ScreenAdapter {
             ownGroup.addActor(boat);
         }
 
-        for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
-            for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
-                float x = BoardLayout.cellX(j);
-                float y = BoardLayout.cellY(i);
-
-                Image cell = new Image(missDrawable);
-                cell.setPosition(x, y);
-                cell.getColor().a = 0; // still receives clicks while invisible
-                final int r = i, c = j;
-                cell.addListener(new ClickListener() {
-                    @Override
-                    public void clicked(InputEvent event, float px, float py) {
-                        fire(r, c);
-                    }
-                });
-                attackCells[i][j] = cell;
-                attackGroup.addActor(cell);
-
-                Image in = new Image(missDrawable);
-                in.setPosition(x, y);
-                in.getColor().a = 0;
-                incomingCells[i][j] = in;
-                ownGroup.addActor(in);
-            }
-        }
-        frame.content.addActor(attackGroup);
+        ownGroup.addActor(incomingBoard);
+        frame.content.addActor(attackBoard);
         frame.content.addActor(ownGroup);
 
         Table banner = new Table();
         bannerLabel = Hud.banner(skin, banner);
         frame.content.addActor(banner);
 
-        Table panel = Hud.panel();
-        Hud.line(panel, skin, players[me] + " vs " + players[1 - me]);
+        Table panel = Hud.panel(skin);
+        Hud.line(panel, skin, players[me] + " vs " + players[1 - me]).setColor(Palette.MUTED);
         Hud.gap(panel, SECTION_GAP);
         timerLabel = Hud.stat(panel, skin, "Time");
         Hud.gap(panel, SECTION_GAP);
@@ -308,7 +302,10 @@ public class NetGameScreen extends ScreenAdapter {
         scoreLabel = Hud.stat(panel, skin, "Hits");
         accuracyLabel = Hud.stat(panel, skin, "Accuracy");
         Hud.gap(panel, SECTION_GAP);
+        shipsLeftLabel = Hud.stat(panel, skin, "Ships left");
+        Hud.gap(panel, SECTION_GAP);
         viewLabel = Hud.line(panel, skin, "");
+        viewLabel.setColor(Palette.MUTED);
         frame.content.addActor(panel);
 
         statusLabel = Hud.status(skin);
@@ -319,9 +316,15 @@ public class NetGameScreen extends ScreenAdapter {
     private void updateLabels() {
         bannerLabel.setText(gameOver ? "Game over" : myTurn ? "Your turn" : players[1 - me] + "'s turn");
         timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
-        timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
+        timerLabel.setColor(timer < LOW_TIME_WARNING ? Palette.DANGER : Palette.TEXT);
         shotsLabel.setText(String.valueOf(myShots));
         accuracyLabel.setText((myShots == 0 ? 0 : Math.round(myHits * 100f / myShots)) + "%");
         scoreLabel.setText(myHits + " / " + TOTAL_HITS);
+        shipsLeftLabel.setText((ShipType.values().length - shipsSunk) + " / " + ShipType.values().length);
+    }
+
+    private void setStatus(String text, Color color) {
+        statusLabel.setText(text);
+        statusLabel.setColor(color);
     }
 }
