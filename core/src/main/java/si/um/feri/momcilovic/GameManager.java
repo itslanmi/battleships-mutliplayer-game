@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Json;
 import com.badlogic.gdx.utils.JsonWriter;
+import com.badlogic.gdx.utils.SerializationException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,10 +33,18 @@ public class GameManager {
 
     private void loadResults() {
         FileHandle file = Gdx.files.local(RESULTS_FILE);
-        if (file.exists()) {
-            gameResults = json.fromJson(ArrayList.class, GameResult.class, file.readString());
-        } else {
-            gameResults = new ArrayList<>();
+        gameResults = new ArrayList<>();
+        if (!file.exists()) {
+            return;
+        }
+        try {
+            List<GameResult> loaded = json.fromJson(ArrayList.class, GameResult.class, file.readString());
+            if (loaded != null) {
+                gameResults = loaded;
+            }
+        } catch (SerializationException e) {
+            // a damaged results file must not stop the game from starting; the leaderboard starts empty
+            Gdx.app.error("GameManager", "Could not read " + RESULTS_FILE + ", starting with an empty leaderboard", e);
         }
     }
 

@@ -1,7 +1,6 @@
 package si.um.feri.momcilovic.screen;
 
 import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
@@ -24,11 +23,9 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.model.PlayerNames;
 
 public class PreGameScreen extends ScreenAdapter {
-
-    private static final String PREFS_NAME = "settingsPreferences";
-    private static final String MULTIPLAYER_KEY = "multiplayer";
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
@@ -41,7 +38,7 @@ public class PreGameScreen extends ScreenAdapter {
 
     private TextField player1Name;
     private TextField player2Name;
-    private String[] players;
+    private Label errorLabel;
 
     public PreGameScreen(MomcilovicBattleshipGame game) {
         this.game = game;
@@ -55,8 +52,6 @@ public class PreGameScreen extends ScreenAdapter {
 
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
-
-        players = new String[2];
 
         stage.addActor(createUi());
         Gdx.input.setInputProcessor(stage);
@@ -97,12 +92,18 @@ public class PreGameScreen extends ScreenAdapter {
 
         Label player1NameLabel = new Label("Player 1 Name:", skin);
         player1Name = new TextField("", skin);
+        player1Name.setMaxLength(PlayerNames.MAX_LENGTH);
+        player1Name.setMessageText("Player 1");
         Label player2NameLabel = new Label("Player 2 Name:", skin);
         player2Name = new TextField("", skin);
+        player2Name.setMaxLength(PlayerNames.MAX_LENGTH);
+        player2Name.setMessageText("Player 2");
+        errorLabel = new Label("", skin, "error");
         table.add(player1NameLabel).left().padBottom(15).row();
         table.add(player1Name).fillX().padBottom(15).row();
         table.add(player2NameLabel).left().padBottom(15).row();
         table.add(player2Name).fillX().padBottom(15).row();
+        table.add(errorLabel).pad(0).row();
 
         Table buttonTable = new Table();
         TextButton backButton = new TextButton("Back", skin, "round");
@@ -118,9 +119,13 @@ public class PreGameScreen extends ScreenAdapter {
         startButton.addListener(new ClickListener() {
             @Override
             public void clicked(InputEvent event, float x, float y) {
-                players[0] = player1Name.getText();
-                players[1] = player2Name.getText();
-                game.setScreen(new GameSetupScreen(game, players));
+                String first = PlayerNames.sanitize(player1Name.getText(), "Player 1");
+                String second = PlayerNames.sanitize(player2Name.getText(), "Player 2");
+                if (first.equalsIgnoreCase(second)) {
+                    errorLabel.setText("Players need different names.");
+                    return;
+                }
+                game.setScreen(new GameSetupScreen(game, new String[]{first, second}));
             }
         });
         buttonTable.add(startButton).padLeft(10);

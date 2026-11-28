@@ -22,6 +22,8 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.config.GameSettings;
+import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.net.NetSession;
 
 /**
@@ -30,8 +32,6 @@ import si.um.feri.momcilovic.net.NetSession;
  */
 public class NetGameScreen extends ScreenAdapter {
 
-    private static final String PREFS_NAME = "settingsPreferences";
-    private static final String MOVE_TIME_KEY = "moveTime";
     private static final int TOTAL_HITS = 17;
 
     private final MomcilovicBattleshipGame game;
@@ -57,7 +57,7 @@ public class NetGameScreen extends ScreenAdapter {
     private boolean awaitingResult = false;
     private boolean gameOver = false;
     private int myShots, myHits, oppShots, oppHits;
-    private float turnDuration = 30;
+    private float turnDuration;
     private float timer;
     private float leaveTimer = -1;
 
@@ -79,9 +79,8 @@ public class NetGameScreen extends ScreenAdapter {
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         atlas = assetManager.get(AssetDescriptors.GAMEPLAY);
 
-        Preferences prefs = Gdx.app.getPreferences(PREFS_NAME);
-        String t = prefs.getString(MOVE_TIME_KEY, "MEDIUM (30s)");
-        turnDuration = t.startsWith("HARD") ? 10 : t.startsWith("EASY") ? 60 : 30;
+        Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
+        turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
         timer = turnDuration;
 
         hitDrawable = new TextureRegionDrawable(atlas.findRegion(RegionNames.GRID_HIT));
@@ -171,16 +170,16 @@ public class NetGameScreen extends ScreenAdapter {
     }
 
     private void handleIncomingShot(int r, int c) {
-        if (r < 0 || c < 0 || incomingCells[r][c].getColor().a > 0) return; // invalid or repeated shot
-        int result = session.receiveShot(r, c);
+        Fleet.ShotResult result = session.fleet.receiveShot(r, c);
+        if (!result.isValid()) return; // off the board or repeated shot: ignore
         oppShots++;
         Image cell = incomingCells[r][c];
-        cell.setDrawable(result == 0 ? missDrawable : hitDrawable);
+        cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
         cell.getColor().a = 1;
-        session.connection.send("RESULT " + r + " " + c + (result == 0 ? " MISS" : " HIT") + (result == 2 ? " SUNK" : ""));
-        if (result != 0) {
+        session.connection.send("RESULT " + r + " " + c + (result.isHit() ? " HIT" : " MISS") + (result == Fleet.ShotResult.SUNK ? " SUNK" : ""));
+        if (result.isHit()) {
             oppHits++;
-            statusLabel.setText(result == 2 ? "Your ship was sunk!" : "Your ship was hit!");
+            statusLabel.setText(result == Fleet.ShotResult.SUNK ? "Your ship was sunk!" : "Your ship was hit!");
             if (oppHits == TOTAL_HITS) {
                 finish(false);
             }
@@ -263,7 +262,7 @@ public class NetGameScreen extends ScreenAdapter {
         ownGroup = new Group();
         ownGroup.setVisible(false);
 
-        for (NetSession.Placement pl : session.placements) {
+        for (Fleet.Ship pl : session.fleet.getShips()) {
             Image boat = new Image(new TextureRegionDrawable(atlas.findRegion(pl.region)));
             float x = (5 + pl.col) * GameConfig.CELL_SIZE;
             if (pl.horizontal) {

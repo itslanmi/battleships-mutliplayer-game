@@ -14,13 +14,12 @@ import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.FillViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
-import java.util.Arrays;
-
 import si.um.feri.momcilovic.GameManager;
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.net.NetSession;
 
 public class GameSetupScreen extends ScreenAdapter {
@@ -35,8 +34,6 @@ public class GameSetupScreen extends ScreenAdapter {
     private Skin skin;
     private TextureAtlas gameplayAtlas;
 
-    private int selectedRow = 0;
-    private int selectedCol = 0;
     private boolean isHorizontal = true;
     private int currentPlayer = 1;
     private final String[] players;
@@ -47,8 +44,8 @@ public class GameSetupScreen extends ScreenAdapter {
     private Image[] boatImages;
     private final String[] boats = {RegionNames.GRID_BATTLESHIP, RegionNames.GRID_CRUISER, RegionNames.GRID_DESTROYER, RegionNames.GRID_SUBMARINE, RegionNames.GRID_PATROL};
 
-    private final int[][] player1Matrix = new int[10][10];
-    private final int[][] player2Matrix = new int[10][10];
+    /** fleets[i] belongs to player i + 1. In a LAN game only the local fleet (index 0) is used. */
+    private final Fleet[] fleets = new Fleet[2];
     private int currentBoatIndex = 0;
     private int entersPressed = 0;
 
@@ -61,7 +58,7 @@ public class GameSetupScreen extends ScreenAdapter {
     private Label playerNameLabel;
     private Label boatInfoLabel;
     private Label orientationLabel;
-
+    private Label messageLabel;
 
     public GameSetupScreen(MomcilovicBattleshipGame game, String[] playersNames) {
         this.game = game;
@@ -69,6 +66,8 @@ public class GameSetupScreen extends ScreenAdapter {
         gameManager = game.getGameManager();
         players = playersNames;
         session = null;
+        fleets[0] = new Fleet();
+        fleets[1] = new Fleet();
     }
 
     /** LAN game: only the local player places ships. */
@@ -78,6 +77,7 @@ public class GameSetupScreen extends ScreenAdapter {
         gameManager = game.getGameManager();
         players = new String[]{session.localName, session.remoteName};
         this.session = session;
+        fleets[0] = session.fleet;
     }
 
     @Override
@@ -95,15 +95,23 @@ public class GameSetupScreen extends ScreenAdapter {
         }
         boatImages[0].setPosition(5 * 64, 11 * 64);
 
-        for (int[] matrix : player1Matrix) {
-            Arrays.fill(matrix, 0);
-        }
-        for (int[] matrix : player2Matrix) {
-            Arrays.fill(matrix, 0);
-        }
-
         createUi();
         Gdx.input.setInputProcessor(stage);
+    }
+
+    @Override
+    public void resize(int width, int height) {
+        viewport.update(width, height, true);
+    }
+
+    @Override
+    public void hide() {
+        dispose();
+    }
+
+    @Override
+    public void dispose() {
+        stage.dispose();
     }
 
     @Override
@@ -150,22 +158,18 @@ public class GameSetupScreen extends ScreenAdapter {
         if (Gdx.input.isKeyJustPressed(Input.Keys.UP)) {
             if (boatImages[currentBoatIndex].getY() < maxRow * cellSize) {
                 boatImages[currentBoatIndex].setPosition(boatImages[currentBoatIndex].getX(), boatImages[currentBoatIndex].getY() + cellSize);
-                selectedRow--;
             }
         } else if (Gdx.input.isKeyJustPressed(Input.Keys.DOWN)) {
             if (boatImages[currentBoatIndex].getY() > minRow * cellSize) {
                 boatImages[currentBoatIndex].setPosition(boatImages[currentBoatIndex].getX(), boatImages[currentBoatIndex].getY() - cellSize);
-                selectedRow++;
             }
         } else if (Gdx.input.isKeyJustPressed(Input.Keys.LEFT)) {
             if (boatImages[currentBoatIndex].getX() > minCol * cellSize) {
                 boatImages[currentBoatIndex].setPosition(boatImages[currentBoatIndex].getX() - cellSize, boatImages[currentBoatIndex].getY());
-                selectedCol--;
             }
         } else if (Gdx.input.isKeyJustPressed(Input.Keys.RIGHT)) {
             if (boatImages[currentBoatIndex].getX() < maxCol * cellSize) {
                 boatImages[currentBoatIndex].setPosition(boatImages[currentBoatIndex].getX() + cellSize, boatImages[currentBoatIndex].getY());
-                selectedCol++;
             }
         }
 
@@ -188,52 +192,35 @@ public class GameSetupScreen extends ScreenAdapter {
             isHorizontal = !isHorizontal;
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.ENTER)) {
-            try {
-                Image boat = boatImages[currentBoatIndex];
-                int boatSize = (int) (boat.getImageWidth() / GameConfig.CELL_SIZE);
-                // derive the cell from where the boat actually is on screen
-                int col = Math.round(boat.getX() / cellSize) - 5;
-                int row = (isHorizontal ? 11 : 12) - Math.round(boat.getY() / cellSize);
-                placeBoatInMatrix(currentPlayer == 1 ? player1Matrix : player2Matrix, row, col, isHorizontal, boatSize);
-                selectedRow = row;
-                selectedCol = col;
-                entersPressed++;
-                if (session != null) {
-                    session.placements.add(new NetSession.Placement(boats[currentBoatIndex], row, col, isHorizontal, boatSize));
-                    if (entersPressed == boats.length) {
-                        finishNetPlacement();
-                        return;
-                    }
-                }
-                placeBoat();
-                isHorizontal = true;
-                selectedCol = 0;
-                selectedRow = 0;
-                changeLimits();
-                boatImages[currentBoatIndex].setPosition(minCol * cellSize, maxRow * cellSize);
-            } catch (Exception e) {
-                System.out.println(e.getMessage());
+            Image boat = boatImages[currentBoatIndex];
+            int boatSize = (int) (boat.getImageWidth() / GameConfig.CELL_SIZE);
+            // derive the cell from where the boat actually is on screen
+            int col = Math.round(boat.getX() / cellSize) - 5;
+            int row = (isHorizontal ? 11 : 12) - Math.round(boat.getY() / cellSize);
+            Fleet fleet = fleets[currentPlayer - 1];
+            if (!fleet.canPlace(row, col, isHorizontal, boatSize)) {
+                messageLabel.setText("Ships can't overlap - move it first.");
+                return;
             }
-            if (session == null && entersPressed == 10) {
-                game.setScreen(new GameScreen(game, players, player1Matrix, player2Matrix));
+            messageLabel.setText("");
+            fleet.place(boats[currentBoatIndex], row, col, isHorizontal, boatSize);
+            entersPressed++;
+            if (session != null && entersPressed == boats.length) {
+                finishNetPlacement();
+                return;
             }
-        }
-
-        if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_1)) {
-            for (int[] matrix : player1Matrix) {
-                System.out.println(Arrays.toString(matrix));
+            if (session == null && entersPressed == 2 * boats.length) {
+                game.setScreen(new GameScreen(game, players, fleets[0], fleets[1]));
+                return;
             }
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.NUM_2)) {
-            for (int[] matrix : player2Matrix) {
-                System.out.println(Arrays.toString(matrix));
-            }
+            placeBoat();
+            isHorizontal = true;
+            changeLimits();
+            boatImages[currentBoatIndex].setPosition(minCol * cellSize, maxRow * cellSize);
         }
     }
 
     private void placeBoat() {
-        // Implement boat placement logic here
-        System.out.println(players[currentPlayer - 1] + " placed " + boats[currentBoatIndex] + " at: " + selectedRow + ", " + selectedCol + " " + (isHorizontal ? "Horizontal" : "Vertical"));
         currentBoatIndex++;
         if (currentBoatIndex >= boats.length) {
             currentBoatIndex = 0;
@@ -242,35 +229,7 @@ public class GameSetupScreen extends ScreenAdapter {
         }
     }
 
-    public void placeBoatInMatrix(int[][] matrix, int selectedRow, int selectedCol, boolean isHorizontal, int boatSize) throws Exception {
-        int lastRow = isHorizontal ? selectedRow : selectedRow + boatSize - 1;
-        int lastCol = isHorizontal ? selectedCol + boatSize - 1 : selectedCol;
-        if (selectedRow < 0 || selectedCol < 0 || lastRow > 9 || lastCol > 9) {
-            throw new Exception("Invalid placement");
-        }
-        if (isHorizontal) {
-            for (int i = 0; i < boatSize; i++) {
-                if (matrix[selectedRow][selectedCol + i] == 1) {
-                    throw new Exception("Invalid placement");
-                }
-            }
-            for (int i = 0; i < boatSize; i++) {
-                matrix[selectedRow][selectedCol + i] = 1;
-            }
-        } else {
-            for (int i = 0; i < boatSize; i++) {
-                if (matrix[selectedRow + i][selectedCol] == 1) {
-                    throw new Exception("Invalid placement");
-                }
-            }
-            for (int i = 0; i < boatSize; i++) {
-                matrix[selectedRow + i][selectedCol] = 1;
-            }
-        }
-    }
-
     private void finishNetPlacement() {
-        session.buildFleet();
         waitingForOpponent = true;
         session.connection.send("READY");
         if (opponentReady) {
@@ -338,5 +297,9 @@ public class GameSetupScreen extends ScreenAdapter {
         orientationLabel = new Label("Orientation:\n" + (isHorizontal ? "Horizontal" : "Vertical"), skin);
         orientationLabel.setPosition(20, GameConfig.HUD_HEIGHT - 120);
         stage.addActor(orientationLabel);
+
+        messageLabel = new Label("", skin, "error");
+        messageLabel.setPosition(5 * GameConfig.CELL_SIZE, GameConfig.CELL_SIZE);
+        stage.addActor(messageLabel);
     }
 }
