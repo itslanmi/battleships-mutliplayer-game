@@ -50,13 +50,7 @@ public class IntroScreen extends ScreenAdapter {
         viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
         stage = new Stage(viewport, game.getBatch());
 
-        // load assets
-        assetManager.load(AssetDescriptors.UI_FONT);
-        assetManager.load(AssetDescriptors.UI_SKIN);
-        assetManager.load(AssetDescriptors.GAMEPLAY);
-        assetManager.load(AssetDescriptors.UI_SOUND_EXPLOSION);
-        assetManager.finishLoading();   // blocks until all assets are loaded
-
+        // assets are loaded once in MomcilovicBattleshipGame.create(); loading them again would leak references
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
 
         addBackground();

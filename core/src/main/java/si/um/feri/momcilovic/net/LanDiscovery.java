@@ -15,12 +15,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import si.um.feri.momcilovic.model.PlayerNames;
+
 /** UDP broadcast based discovery of hosted games on the local network. */
 public class LanDiscovery {
 
     public static final int DISCOVERY_PORT = 45454;
     private static final String MAGIC = "BSHIP1";
     private static final long EXPIRE_MS = 4000;
+    private static final int MAX_GAMES = 64;
+    private static final int MAX_PORT = 65535;
 
     public static class GameInfo {
         public final String gameName;
@@ -122,16 +126,23 @@ public class LanDiscovery {
                         String[] parts = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8).split("\\|");
                         if (parts.length != 4 || !MAGIC.equals(parts[0])) continue;
                         try {
-                            GameInfo info = new GameInfo(parts[1], parts[2], p.getAddress().getHostAddress(), Integer.parseInt(parts[3]));
+                            int port = Integer.parseInt(parts[3]);
+                            if (port < 1 || port > MAX_PORT) continue;
+                            // names come from any machine on the network: clean them like local input
+                            GameInfo info = new GameInfo(
+                                    PlayerNames.sanitize(parts[1], "LAN game"),
+                                    PlayerNames.sanitize(parts[2], "Player"),
+                                    p.getAddress().getHostAddress(), port);
                             info.lastSeen = System.currentTimeMillis();
                             // one entry per game even if it is announced from several network cards
                             GameInfo old = games.get(info.key());
                             if (old != null) {
                                 old.lastSeen = info.lastSeen;
-                            } else {
+                            } else if (games.size() < MAX_GAMES) { // bound memory if the network is flooded
                                 games.put(info.key(), info);
                             }
-                        } catch (NumberFormatException ignored) {
+                        } catch (NumberFormatException malformedPort) {
+                            // not one of our announcements; skip it
                         }
                     }
                     s.close();

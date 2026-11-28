@@ -29,6 +29,7 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.model.PlayerNames;
 import si.um.feri.momcilovic.net.LanDiscovery;
 import si.um.feri.momcilovic.net.NetConnection;
 import si.um.feri.momcilovic.net.NetSession;
@@ -38,7 +39,6 @@ public class LanLobbyScreen extends ScreenAdapter {
 
     private static final String PREFS_NAME = "settingsPreferences";
     private static final String LAN_NAME_KEY = "lanPlayerName";
-    private static final int MAX_NAME = 16;
     private static final int DEFAULT_PORT = 45455;
 
     private enum State {BROWSE, HOSTING, HANDSHAKE}
@@ -85,10 +85,10 @@ public class LanLobbyScreen extends ScreenAdapter {
 
         Preferences prefs = Gdx.app.getPreferences(PREFS_NAME);
         nameField = new TextField(prefs.getString(LAN_NAME_KEY, ""), skin);
-        nameField.setMaxLength(MAX_NAME);
+        nameField.setMaxLength(PlayerNames.MAX_LENGTH);
         nameField.setMessageText("Your name");
         gameNameField = new TextField("", skin);
-        gameNameField.setMaxLength(MAX_NAME + 8);
+        gameNameField.setMaxLength(PlayerNames.MAX_LENGTH);
         gameNameField.setMessageText("Game name");
         searchField = new TextField("", skin);
         searchField.setMessageText("Search games...");
@@ -138,7 +138,8 @@ public class LanLobbyScreen extends ScreenAdapter {
             String line;
             while ((line = session.connection.poll()) != null) {
                 if (line.startsWith("HELLO ")) {
-                    session.remoteName = line.substring(6).trim();
+                    // the name comes from the other machine: never trust it as-is
+                    session.remoteName = PlayerNames.sanitize(line.substring(6), "Opponent");
                     stopListener();
                     game.setScreen(new GameSetupScreen(game, session));
                     return;
@@ -300,20 +301,18 @@ public class LanLobbyScreen extends ScreenAdapter {
     // ------------------------------------------------------------- networking
 
     private String currentName() {
-        String name = nameField.getText().trim();
-        return name.isEmpty() ? "Player" : name;
+        return PlayerNames.sanitize(nameField.getText(), "Player");
     }
 
     private void saveName() {
         Preferences prefs = Gdx.app.getPreferences(PREFS_NAME);
-        prefs.putString(LAN_NAME_KEY, nameField.getText().trim());
+        prefs.putString(LAN_NAME_KEY, PlayerNames.sanitize(nameField.getText(), ""));
         prefs.flush();
     }
 
     private void startHosting() {
         saveName();
-        String gameName = gameNameField.getText().trim();
-        if (gameName.isEmpty()) gameName = currentName() + "'s game";
+        String gameName = PlayerNames.sanitize(gameNameField.getText(), currentName() + "'s game");
         try {
             // fixed port so joining by IP works; fall back to any free port (e.g. second host on one PC)
             try {

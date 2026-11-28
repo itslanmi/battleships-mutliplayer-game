@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Stage;
@@ -11,46 +12,48 @@ import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.FillViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
-import java.util.Objects;
-
-import si.um.feri.momcilovic.GameManager;
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.config.GameSettings;
+import si.um.feri.momcilovic.model.Fleet;
 
+/** Hot-seat battle: both players share one PC and take turns firing at each other's fleet. */
 public class GameScreen extends ScreenAdapter {
 
-    private static final String PREFS_NAME = "settingsPreferences";
-    private static final String MOVE_TIME_KEY = "moveTime";
-    private static Boolean isClickEnabled = true;
+    /** Seconds the shot result stays on screen before the turn passes. */
+    private static final float RESULT_DELAY = 2f;
+    private static final float LOW_TIME_WARNING = 5f;
+    private static final int WIN_BONUS = 1000;
+
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
-    private final GameManager gameManager;
 
     private Viewport viewport;
     private Stage stage;
 
     private Skin skin;
     private TextureAtlas gameplayAtlas;
+    private TextureRegionDrawable hitDrawable;
+    private TextureRegionDrawable missDrawable;
 
-    private int currentPlayer = 1;
-    private String[] players;
-    private int[] playersHealth = {17, 17};
-    private int[] playersShots = {0, 0};
-    private float[] playersScores = {0, 0};
-    private float[] accuracies = {0, 0};
+    private final String[] players;
+    /** fleets[i] belongs to player i; player i shoots at fleets[1 - i]. */
+    private final Fleet[] fleets;
+    private int current = 0;
+    private final int[] shots = new int[2];
+    private final int[] hits = new int[2];
+    private final float[] scores = new float[2];
     private long turnStartTime;
-
-    private int[][] player1Matrix = new int[10][10];
-    private int[][] player2Matrix = new int[10][10];
-
-    private boolean[][] player1GridState = new boolean[10][10];
-    private boolean[][] player2GridState = new boolean[10][10];
+    /** One shot per turn: the board is locked from the shot until the turn passes. */
+    private boolean shotFired = false;
+    private int winner = -1;
 
     private Label playerNameLabel;
     private Label timerLabel;
@@ -60,13 +63,11 @@ public class GameScreen extends ScreenAdapter {
     private float timer;
     private float turnDuration;
 
-    public GameScreen(MomcilovicBattleshipGame game, String[] playersNames, int player1[][], int player2[][]) {
+    public GameScreen(MomcilovicBattleshipGame game, String[] playersNames, Fleet player1Fleet, Fleet player2Fleet) {
         this.game = game;
         assetManager = game.getAssetManager();
-        gameManager = game.getGameManager();
         players = playersNames;
-        player1Matrix = player1;
-        player2Matrix = player2;
+        fleets = new Fleet[]{player1Fleet, player2Fleet};
     }
 
     @Override
@@ -76,20 +77,11 @@ public class GameScreen extends ScreenAdapter {
 
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
+        hitDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
+        missDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
 
-        Preferences prefs = Gdx.app.getPreferences(PREFS_NAME);
-        String turnDurationString = prefs.getString(MOVE_TIME_KEY, "MEDIUM (30s)"); // Default to 30 seconds if not set
-        switch (turnDurationString) {
-            case "HARD (10s)":
-                turnDuration = 10;
-                break;
-            case "MEDIUM (30s)":
-                turnDuration = 30;
-                break;
-            case "EASY (60s)":
-                turnDuration = 60;
-                break;
-        }
+        Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
+        turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
         timer = turnDuration;
         turnStartTime = System.currentTimeMillis();
 
@@ -98,16 +90,27 @@ public class GameScreen extends ScreenAdapter {
     }
 
     @Override
+    public void resize(int width, int height) {
+        viewport.update(width, height, true);
+    }
+
+    @Override
+    public void hide() {
+        dispose();
+    }
+
+    @Override
+    public void dispose() {
+        stage.dispose();
+    }
+
+    @Override
     public void render(float delta) {
         ScreenUtils.clear(0f, 0f, 0f, 0f);
 
-        if (playersHealth[0] == 0 || playersHealth[1] == 0) {
-            if(playersHealth[0] == 0){
-                playersScores[1] += 1000;
-            }else {
-                playersScores[0] += 1000;
-            }
-            game.setScreen(new GameOverScreen(game, players, accuracies, playersScores));
+        if (winner >= 0) {
+            scores[winner] += WIN_BONUS;
+            game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
             return;
         }
 
@@ -117,40 +120,60 @@ public class GameScreen extends ScreenAdapter {
         stage.draw();
     }
 
+    private Fleet targetFleet() {
+        return fleets[1 - current];
+    }
+
+    private float accuracy(int player) {
+        return shots[player] == 0 ? 0 : hits[player] * 100f / shots[player];
+    }
+
     private void updateTimer(float delta) {
         timer -= delta;
-        if (timer < 5) {
-            timerLabel.setColor(1, 0, 0, 1);
-        }
         if (timer <= 0) {
             switchTurn();
         }
     }
 
     private void switchTurn() {
-        currentPlayer = 3 - currentPlayer; // Switch player
+        current = 1 - current;
         timer = turnDuration;
         turnStartTime = System.currentTimeMillis();
-        isClickEnabled = true;
-        updateGridImages();
-    }
-
-    private void updateGridImages() {
+        shotFired = false;
         stage.clear();
         createUi();
     }
 
-    private void updateUi() {
-        playerNameLabel.setText(players[currentPlayer - 1]);
-        timerLabel.setText("Time: " + (int) timer + "s");
-        shotsLabel.setText("Shots: \n" + playersShots[currentPlayer - 1]);
-        if (playersShots[currentPlayer - 1] == 0) {
-            accuracyLabel.setText("Accuracy: \n" + 0 + "%");
-        } else {
-            accuracies[currentPlayer - 1] = ((17 - playersHealth[3 - currentPlayer - 1]) * 100.0f) / playersShots[currentPlayer - 1];
-            accuracyLabel.setText("Accuracy: \n" + Math.round(accuracies[currentPlayer - 1]) + "%");
+    private void fire(int row, int col, Image cell) {
+        if (shotFired || winner >= 0) {
+            return;
         }
-        scoreLabel.setText("Score: \n" + playersScores[currentPlayer - 1]);
+        Fleet.ShotResult result = targetFleet().receiveShot(row, col);
+        if (!result.isValid()) {
+            return; // cell already opened: not a shot
+        }
+        shotFired = true;
+        shots[current]++;
+        cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
+        cell.getColor().a = 1;
+        if (result.isHit()) {
+            hits[current]++;
+            updateScore();
+            if (targetFleet().isDefeated()) {
+                winner = current;
+                return;
+            }
+        }
+        timer = RESULT_DELAY;
+    }
+
+    private void updateUi() {
+        playerNameLabel.setText(players[current]);
+        timerLabel.setText("Time: " + Math.max(0, (int) Math.ceil(timer)) + "s");
+        timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
+        shotsLabel.setText("Shots: \n" + shots[current]);
+        accuracyLabel.setText("Accuracy: \n" + Math.round(accuracy(current)) + "%");
+        scoreLabel.setText("Score: \n" + Math.round(scores[current]));
     }
 
     private void createUi() {
@@ -158,98 +181,55 @@ public class GameScreen extends ScreenAdapter {
         backgroundImage.setFillParent(true);
         stage.addActor(backgroundImage);
 
-        // Add a specific image at certain coordinates
-        Image specificImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID));
-        specificImage.setPosition(4 * GameConfig.CELL_SIZE, 2 * GameConfig.CELL_SIZE); // Set the desired coordinates
-        stage.addActor(specificImage);
+        Image gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID));
+        gridImage.setPosition(4 * GameConfig.CELL_SIZE, 2 * GameConfig.CELL_SIZE);
+        stage.addActor(gridImage);
 
-        for (int i = 0; i < 10; i++) {
-            for (int j = 0; j < 10; j++) {
-                Image gridImage;
-                if (currentPlayer == 1) {
-                    if (player2Matrix[i][j] == 1) {
-                        gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
-                        gridImage.setName("GRID_HIT");
-                    } else {
-                        gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
-                    }
-                } else {
-                    if (player1Matrix[i][j] == 1) {
-                        gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
-                        gridImage.setName("GRID_HIT");
-                    } else {
-                        gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
-                    }
-                }
-                gridImage.setPosition((5 + j) * GameConfig.CELL_SIZE, (11 - i) * GameConfig.CELL_SIZE);
-                if ((currentPlayer == 1 && player2GridState[i][j]) || (currentPlayer == 2 && player1GridState[i][j])) {
-                    gridImage.getColor().a = 1; // Set alpha to 1 (100%) if previously opened
-                } else {
-                    gridImage.getColor().a = 0; // Set initial alpha to 0
-                }
-                int finalI = i;
-                int finalJ = j;
-                gridImage.addListener(new ClickListener() {
+        Fleet target = targetFleet();
+        for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
+            for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
+                boolean opened = target.isShot(i, j);
+                final Image cell = new Image(target.shipAt(i, j) != null ? hitDrawable : missDrawable);
+                cell.setPosition((5 + j) * GameConfig.CELL_SIZE, (11 - i) * GameConfig.CELL_SIZE);
+                cell.getColor().a = opened ? 1 : 0; // invisible cells still receive clicks
+                final int row = i;
+                final int col = j;
+                cell.addListener(new ClickListener() {
                     @Override
                     public void clicked(InputEvent event, float x, float y) {
-                        if ((currentPlayer == 1 && player2GridState[finalI][finalJ]) || (currentPlayer == 2 && player1GridState[finalI][finalJ]) || !isClickEnabled) {
-                            return;
-                        }
-                        gridImage.getColor().a = 1; // Set alpha to 1 (100%) on click
-                        if (currentPlayer == 1) {
-                            player2GridState[finalI][finalJ] = true;
-                        } else {
-                            player1GridState[finalI][finalJ] = true;
-                        }
-                        playersShots[currentPlayer - 1]++;
-                        if (Objects.equals(gridImage.getName(), "GRID_HIT")) {
-                            playersHealth[3 - currentPlayer - 1]--;
-                            updateScore();
-                        }
-                        //isClickEnabled = false;
-                        timer = 2;
-                        System.out.println("Player " + players[3 - currentPlayer - 1] + "," + playersHealth[3 - currentPlayer - 1] + " health left");
+                        fire(row, col, cell);
                     }
                 });
-                stage.addActor(gridImage);
+                stage.addActor(cell);
             }
         }
 
-        // Create and position player name label
-        playerNameLabel = new Label(players[currentPlayer - 1], skin, "title");
+        playerNameLabel = new Label(players[current], skin, "title");
         playerNameLabel.setPosition(10 * GameConfig.CELL_SIZE, GameConfig.HUD_HEIGHT - GameConfig.CELL_SIZE - 10);
         stage.addActor(playerNameLabel);
 
-        // Create and position timer label
-        timerLabel = new Label("Time: \n" + (int) timer + "s", skin);
+        timerLabel = new Label("", skin);
         timerLabel.setPosition(GameConfig.CELL_SIZE, 11 * GameConfig.CELL_SIZE);
         stage.addActor(timerLabel);
 
-        // Create and position shots label
-        shotsLabel = new Label("Shots: \n" + playersShots[currentPlayer - 1], skin);
+        shotsLabel = new Label("", skin);
         shotsLabel.setPosition(GameConfig.CELL_SIZE, 9 * GameConfig.CELL_SIZE);
         stage.addActor(shotsLabel);
 
-        // Create and position accuracy label
-        if (playersShots[currentPlayer - 1] == 0) {
-            accuracyLabel = new Label("Accuracy: \n" + 0 + "%", skin);
-        } else {
-            accuracyLabel = new Label("Accuracy: \n" + ((17 - playersHealth[3 - currentPlayer - 1]) * 100 / playersShots[currentPlayer - 1]) + "%", skin);
-        }
+        accuracyLabel = new Label("", skin);
         accuracyLabel.setPosition(GameConfig.CELL_SIZE, 7 * GameConfig.CELL_SIZE);
         stage.addActor(accuracyLabel);
 
-        // Create and position score label
-        scoreLabel = new Label("Score: \n" + playersScores[currentPlayer - 1], skin);
+        scoreLabel = new Label("", skin);
         scoreLabel.setPosition(GameConfig.CELL_SIZE, 5 * GameConfig.CELL_SIZE);
         stage.addActor(scoreLabel);
+
+        updateUi();
     }
 
     private void updateScore() {
-        long currentTime = System.currentTimeMillis();
-        long timeTaken = currentTime - turnStartTime;
-        float accuracy = playersShots[currentPlayer - 1] == 0 ? 0 : (float) ((17 - playersHealth[3 - currentPlayer - 1]) * 100) / playersShots[currentPlayer - 1];
-        float score = (turnDuration * 1000 - timeTaken) * (accuracy / 1000.0f);
-        playersScores[currentPlayer - 1] += Math.round(score);
+        long timeTaken = System.currentTimeMillis() - turnStartTime;
+        float score = (turnDuration * 1000 - timeTaken) * (accuracy(current) / 1000.0f);
+        scores[current] += Math.max(0, Math.round(score));
     }
 }
