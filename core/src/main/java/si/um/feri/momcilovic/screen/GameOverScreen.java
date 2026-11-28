@@ -12,7 +12,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -21,6 +20,7 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 
 public class GameOverScreen extends ScreenAdapter {
 
@@ -95,8 +95,6 @@ public class GameOverScreen extends ScreenAdapter {
         Table table = new Table();
         table.defaults().pad(20);
 
-        TextureRegionDrawable backgroundRegion = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.BACKGROUND));
-        table.setBackground(backgroundRegion);
 
 
         int winnerIndex = lan ? lanWinner : (scores[0] > scores[1] ? 0 : 1);
@@ -159,9 +157,8 @@ public class GameOverScreen extends ScreenAdapter {
         table.row();
         table.add(mainMenuButton).colspan(2).center().padTop(10);
 
-        table.setFillParent(true);
         table.pack();
 
-        return table;
+        return Palette.onCard(skin, table, gameplayAtlas.findRegion(RegionNames.BACKGROUND));
     }
 }

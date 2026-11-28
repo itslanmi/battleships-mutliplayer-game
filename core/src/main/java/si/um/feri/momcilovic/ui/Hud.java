@@ -17,7 +17,7 @@ public final class Hud {
 
     /** Title centered above the board. Long names end in "..." instead of running off the edge. */
     public static Label banner(Skin skin, Table into) {
-        Label label = new Label("", skin, "title");
+        Label label = new Label("", Palette.bannerStyle(skin));
         label.setAlignment(Align.center);
         label.setEllipsis(true);
         into.setBounds(BoardLayout.CELLS_X, BoardLayout.BANNER_Y, BoardLayout.BOARD_PIXELS, BoardLayout.BANNER_HEIGHT);
@@ -25,9 +25,16 @@ public final class Hud {
         return label;
     }
 
-    /** Wrapping, centered message line under the board. */
+    /** Wrapping, centered message line under the board; hidden while empty. */
     public static Label status(Skin skin) {
-        Label label = new Label("", skin);
+        Label label = new Label("", Palette.plateStyle(skin)) {
+            @Override
+            public void setText(CharSequence newText) {
+                super.setText(newText);
+                setVisible(newText != null && newText.length() > 0); // no empty dark bar
+            }
+        };
+        label.setVisible(false);
         label.setWrap(true);
         label.setAlignment(Align.center);
         label.setBounds(BoardLayout.CELLS_X, BoardLayout.STATUS_Y, BoardLayout.BOARD_PIXELS, BoardLayout.STATUS_HEIGHT);
@@ -35,8 +42,9 @@ public final class Hud {
     }
 
     /** Empty side panel to the right of the board; fill it with {@link #stat} and {@link #line}. */
-    public static Table panel() {
+    public static Table panel(Skin skin) {
         Table panel = new Table();
+        panel.setBackground(Palette.fill(skin, Palette.PANEL));
         panel.setBounds(BoardLayout.PANEL_X, BoardLayout.PANEL_Y, BoardLayout.PANEL_WIDTH, BoardLayout.PANEL_HEIGHT);
         panel.top().left().pad(PANEL_PAD);
         panel.defaults().padBottom(ROW_SPACING);
@@ -46,6 +54,7 @@ public final class Hud {
     /** "TITLE ....... value" on one line. @return the value label, to update later. */
     public static Label stat(Table panel, Skin skin, String title) {
         Label titleLabel = new Label(title, skin);
+        titleLabel.setColor(Palette.MUTED);
         Label value = new Label("", skin);
         value.setAlignment(Align.right);
         panel.add(titleLabel).left().expandX().padRight(STAT_GAP);
@@ -58,7 +67,7 @@ public final class Hud {
     public static Label line(Table panel, Skin skin, String text) {
         Label label = new Label(text, skin);
         label.setWrap(true);
-        panel.add(label).colspan(2).fillX().left();
+        panel.add(label).colspan(2).width(BoardLayout.PANEL_WIDTH - 2 * PANEL_PAD).left();
         panel.row();
         return label;
     }

@@ -4,14 +4,11 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
-import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
 
@@ -23,7 +20,9 @@ import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.model.ShipType;
 import si.um.feri.momcilovic.ui.BoardLayout;
 import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.ui.ScreenFrame;
+import si.um.feri.momcilovic.ui.TargetBoard;
 
 /** Hot-seat battle: both players share one PC and take turns firing at each other's fleet. */
 public class GameScreen extends ScreenAdapter {
@@ -62,6 +61,8 @@ public class GameScreen extends ScreenAdapter {
     private Label hitsLabel;
     private Label accuracyLabel;
     private Label scoreLabel;
+    private Label shipsLeftLabel;
+    private TargetBoard board;
     private Label statusLabel;
     private float timer;
     private float turnDuration;
@@ -145,10 +146,15 @@ public class GameScreen extends ScreenAdapter {
         frame.content.clearChildren();
         createUi();
         statusLabel.setText(players[current] + ", pick a target.");
+        statusLabel.setColor(Palette.TEXT);
     }
 
-    private void fire(int row, int col, Image cell) {
-        if (shotFired || winner >= 0) {
+    private boolean canShoot(int row, int col) {
+        return !shotFired && winner < 0 && !targetFleet().isShot(row, col);
+    }
+
+    private void fire(int row, int col) {
+        if (!canShoot(row, col)) {
             return;
         }
         Fleet.ShotResult result = targetFleet().receiveShot(row, col);
@@ -157,9 +163,9 @@ public class GameScreen extends ScreenAdapter {
         }
         shotFired = true;
         shots[current]++;
-        cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
-        cell.getColor().a = 1;
+        board.reveal(row, col, result.isHit());
         statusLabel.setText(describe(result, row, col));
+        statusLabel.setColor(result.isHit() ? Palette.DANGER : Palette.TEXT);
         if (result.isHit()) {
             hits[current]++;
             updateScore();
@@ -182,11 +188,12 @@ public class GameScreen extends ScreenAdapter {
 
     private void updateUi() {
         timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
-        timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
+        timerLabel.setColor(timer < LOW_TIME_WARNING ? Palette.DANGER : Palette.TEXT);
         shotsLabel.setText(String.valueOf(shots[current]));
         hitsLabel.setText(hits[current] + " / " + ShipType.totalCells());
         accuracyLabel.setText(Math.round(accuracy(current)) + "%");
         scoreLabel.setText(String.valueOf(Math.round(scores[current])));
+        shipsLeftLabel.setText(targetFleet().getRemainingShips() + " / " + ShipType.values().length);
     }
 
     private void createUi() {
@@ -194,30 +201,33 @@ public class GameScreen extends ScreenAdapter {
         gridImage.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
         frame.content.addActor(gridImage);
 
+        board = new TargetBoard(skin, hitDrawable, missDrawable, new TargetBoard.Listener() {
+            @Override
+            public boolean canShoot(int row, int col) {
+                return GameScreen.this.canShoot(row, col);
+            }
+
+            @Override
+            public void shoot(int row, int col) {
+                fire(row, col);
+            }
+        });
         Fleet target = targetFleet();
         for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
             for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
-                final Image cell = new Image(target.shipAt(i, j) != null ? hitDrawable : missDrawable);
-                cell.setPosition(BoardLayout.cellX(j), BoardLayout.cellY(i));
-                cell.getColor().a = target.isShot(i, j) ? 1 : 0; // invisible cells still receive clicks
-                final int row = i;
-                final int col = j;
-                cell.addListener(new ClickListener() {
-                    @Override
-                    public void clicked(InputEvent event, float x, float y) {
-                        fire(row, col, cell);
-                    }
-                });
-                frame.content.addActor(cell);
+                if (target.isShot(i, j)) {
+                    board.reveal(i, j, target.shipAt(i, j) != null);
+                }
             }
         }
+        frame.content.addActor(board);
 
         Table banner = new Table();
         bannerLabel = Hud.banner(skin, banner);
         bannerLabel.setText(players[current] + "'s turn");
         frame.content.addActor(banner);
 
-        Table panel = Hud.panel();
+        Table panel = Hud.panel(skin);
         timerLabel = Hud.stat(panel, skin, "Time");
         Hud.gap(panel, SECTION_GAP);
         shotsLabel = Hud.stat(panel, skin, "Shots");
@@ -225,7 +235,8 @@ public class GameScreen extends ScreenAdapter {
         accuracyLabel = Hud.stat(panel, skin, "Accuracy");
         scoreLabel = Hud.stat(panel, skin, "Score");
         Hud.gap(panel, SECTION_GAP);
-        Hud.line(panel, skin, "Opponent: " + players[1 - current]);
+        shipsLeftLabel = Hud.stat(panel, skin, "Ships left");
+        Hud.line(panel, skin, "Opponent: " + players[1 - current]).setColor(Palette.MUTED);
         frame.content.addActor(panel);
 
         statusLabel = Hud.status(skin);

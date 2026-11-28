@@ -21,14 +21,13 @@ import si.um.feri.momcilovic.model.ShipType;
 import si.um.feri.momcilovic.net.NetSession;
 import si.um.feri.momcilovic.ui.BoardLayout;
 import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.ui.ScreenFrame;
 
 /** Each player places the five ships with the keyboard (arrows move, R rotates, ENTER places). */
 public class GameSetupScreen extends ScreenAdapter {
 
     private static final float SECTION_GAP = 24f;
-    private static final Color CURRENT_SHIP_COLOR = Color.GOLD;
-    private static final Color PLACED_SHIP_COLOR = Color.LIGHT_GRAY;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
@@ -185,6 +184,9 @@ public class GameSetupScreen extends ScreenAdapter {
         Image image = shipImages[currentShip];
         image.setPosition(BoardLayout.shipX(cursorCol), BoardLayout.shipY(cursorRow, horizontal));
         image.setRotation(BoardLayout.shipRotation(horizontal));
+        // red while the ship sits on top of another one, so the player sees it before pressing ENTER
+        boolean fits = fleets[currentPlayer].canPlace(cursorRow, cursorCol, horizontal, ships[currentShip].size);
+        image.setColor(fits ? Color.WHITE : Palette.INVALID_SHIP);
     }
 
     private void placeCurrentShip() {
@@ -196,6 +198,7 @@ public class GameSetupScreen extends ScreenAdapter {
         }
         messageLabel.setText("");
         fleet.place(type.region, cursorRow, cursorCol, horizontal, type.size);
+        shipImages[currentShip].setColor(Color.WHITE);
         currentShip++;
         if (currentShip < ships.length) {
             startShip();
@@ -253,7 +256,7 @@ public class GameSetupScreen extends ScreenAdapter {
             boolean placed = i < currentShip || waitingForOpponent;
             boolean active = i == currentShip && !waitingForOpponent;
             fleetLabels[i].setText((placed ? "+ " : active ? "> " : "  ") + ships[i].displayName + " (" + ships[i].size + ")");
-            fleetLabels[i].setColor(active ? CURRENT_SHIP_COLOR : placed ? PLACED_SHIP_COLOR : Color.WHITE);
+            fleetLabels[i].setColor(active ? Palette.ACCENT : placed ? Palette.GOOD : Palette.MUTED);
         }
         orientationLabel.setText("Facing: " + (horizontal ? "Horizontal" : "Vertical"));
     }
@@ -274,7 +277,7 @@ public class GameSetupScreen extends ScreenAdapter {
         bannerLabel = Hud.banner(skin, banner);
         frame.content.addActor(banner);
 
-        Table panel = Hud.panel();
+        Table panel = Hud.panel(skin);
         Hud.line(panel, skin, "Fleet");
         fleetLabels = new Label[ships.length];
         for (int i = 0; i < ships.length; i++) {
@@ -283,12 +286,13 @@ public class GameSetupScreen extends ScreenAdapter {
         Hud.gap(panel, SECTION_GAP);
         orientationLabel = Hud.line(panel, skin, "");
         Hud.gap(panel, SECTION_GAP);
-        Hud.line(panel, skin, "Arrows: move");
-        Hud.line(panel, skin, "R: rotate");
-        Hud.line(panel, skin, "ENTER: place");
+        Hud.line(panel, skin, "Arrows: move").setColor(Palette.MUTED);
+        Hud.line(panel, skin, "R: rotate").setColor(Palette.MUTED);
+        Hud.line(panel, skin, "ENTER: place").setColor(Palette.MUTED);
         frame.content.addActor(panel);
 
         messageLabel = Hud.status(skin);
+        messageLabel.setColor(Palette.ACCENT);
         frame.content.addActor(messageLabel);
     }
 }

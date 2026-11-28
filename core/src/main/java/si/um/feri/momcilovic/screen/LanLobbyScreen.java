@@ -14,7 +14,6 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
@@ -30,6 +29,7 @@ import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.model.PlayerNames;
 import si.um.feri.momcilovic.net.LanDiscovery;
 import si.um.feri.momcilovic.net.NetConnection;
@@ -179,9 +179,11 @@ public class LanLobbyScreen extends ScreenAdapter {
     private Table baseTable() {
         Table table = new Table();
         table.defaults().pad(8);
-        table.setBackground(new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.BACKGROUND)));
-        table.setFillParent(true);
         return table;
+    }
+
+    private void addOnCard(Table table) {
+        stage.addActor(Palette.onCard(skin, table, gameplayAtlas.findRegion(RegionNames.BACKGROUND)));
     }
 
     private void showBrowse() {
@@ -246,7 +248,7 @@ public class LanLobbyScreen extends ScreenAdapter {
         });
         table.add(backButton).colspan(2).padTop(10);
 
-        stage.addActor(table);
+        addOnCard(table);
         stage.setKeyboardFocus(searchField);
         refreshGameList();
     }
@@ -266,7 +268,7 @@ public class LanLobbyScreen extends ScreenAdapter {
             });
             table.add(cancel).padTop(20);
         }
-        stage.addActor(table);
+        addOnCard(table);
     }
 
     private void refreshGameList() {
