@@ -1,13 +1,17 @@
 package si.um.feri.momcilovic.ui;
 
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.scenes.scene2d.Actor;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable;
+import com.badlogic.gdx.utils.Align;
 
 import si.um.feri.momcilovic.model.Fleet;
 
@@ -17,6 +21,10 @@ import si.um.feri.momcilovic.model.Fleet;
  * has a {@link Listener}, the cell under the mouse is highlighted while it can be shot.
  */
 public class TargetBoard extends Group {
+
+    private static final float REVEAL_TIME = 0.35f;
+    private static final float WRECK_FADE_TIME = 0.8f;
+    private static final Color WRECK_TINT = new Color(0.55f, 0.5f, 0.5f, 0.85f);
 
     public interface Listener {
         /** @return true if this cell may be shot right now (your turn, not opened yet). */
@@ -32,6 +40,8 @@ public class TargetBoard extends Group {
     private final Image[][] backdrops = new Image[Fleet.BOARD_SIZE][Fleet.BOARD_SIZE];
     private final Image[][] markers = new Image[Fleet.BOARD_SIZE][Fleet.BOARD_SIZE];
     private final Image aim;
+    /** Sunk ships, drawn between the backdrops and the markers. */
+    private final Group wrecks = new Group();
 
     /** @param listener null for a display-only board (e.g. your own fleet in a LAN game) */
     public TargetBoard(Skin skin, Drawable hitMarker, Drawable missMarker, final Listener listener) {
@@ -55,6 +65,8 @@ public class TargetBoard extends Group {
                 addActor(backdrop);
             }
         }
+        wrecks.setTouchable(Touchable.disabled);
+        addActor(wrecks);
         addActor(aim);
         for (int r = 0; r < Fleet.BOARD_SIZE; r++) {
             for (int c = 0; c < Fleet.BOARD_SIZE; c++) {
@@ -99,7 +111,7 @@ public class TargetBoard extends Group {
         });
     }
 
-    /** Shows the result of a shot on a cell. */
+    /** Shows the result of a shot on a cell immediately (e.g. when the board is rebuilt). */
     public void reveal(int row, int col, boolean hit) {
         Image backdrop = backdrops[row][col];
         backdrop.setDrawable(hit ? hitBackdrop : missBackdrop);
@@ -107,6 +119,37 @@ public class TargetBoard extends Group {
         Image marker = markers[row][col];
         marker.setDrawable(hit ? hitMarker : missMarker);
         marker.getColor().a = 1;
+    }
+
+    /** Shows the result of a fresh shot: the backdrop fades in and the marker pops in. */
+    public void revealAnimated(int row, int col, boolean hit) {
+        reveal(row, col, hit);
+        Image backdrop = backdrops[row][col];
+        backdrop.getColor().a = 0;
+        backdrop.addAction(Actions.fadeIn(REVEAL_TIME));
+        Image marker = markers[row][col];
+        marker.setOrigin(Align.center);
+        marker.setScale(0f);
+        marker.addAction(Actions.scaleTo(1f, 1f, REVEAL_TIME, Interpolation.swingOut));
+    }
+
+    /** Puts a darkened ship sprite on the board where a sunk ship lies. */
+    public void addWreck(Image ship, boolean animate) {
+        ship.setColor(WRECK_TINT);
+        if (animate) {
+            ship.getColor().a = 0;
+            ship.addAction(Actions.alpha(WRECK_TINT.a, WRECK_FADE_TIME));
+        }
+        wrecks.addActor(ship);
+    }
+
+    /** Center of a cell, for effects. */
+    public static float centerX(int col) {
+        return BoardLayout.cellX(col) + BoardLayout.CELL / 2f;
+    }
+
+    public static float centerY(int row) {
+        return BoardLayout.cellY(row) + BoardLayout.CELL / 2f;
     }
 
     public void hideAim() {

@@ -5,6 +5,9 @@ import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
+import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
@@ -18,6 +21,7 @@ import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.model.ShipType;
+import si.um.feri.momcilovic.ui.BattleEffects;
 import si.um.feri.momcilovic.ui.BoardLayout;
 import si.um.feri.momcilovic.ui.Hud;
 import si.um.feri.momcilovic.ui.Palette;
@@ -32,6 +36,13 @@ public class GameScreen extends ScreenAdapter {
     private static final float LOW_TIME_WARNING = 5f;
     private static final int WIN_BONUS = 1000;
     private static final float SECTION_GAP = 24f;
+    /** Pause after the final explosion before the game-over screen. */
+    private static final float GAME_OVER_PAUSE = 1.5f;
+    private static final float HIT_SHAKE = 6f;
+    private static final float SINK_SHAKE = 12f;
+    private static final float SHAKE_TIME = 0.35f;
+    private static final float EXPLOSION_SCALE = 1f;
+    private static final float SINK_EXPLOSION_SCALE = 1.3f;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
@@ -54,6 +65,12 @@ public class GameScreen extends ScreenAdapter {
     /** One shot per turn: the board is locked from the shot until the turn passes. */
     private boolean shotFired = false;
     private int winner = -1;
+    private float gameOverDelay;
+
+    private BattleEffects effects;
+    /** Grid + cells + effects; this is what shakes on a hit. */
+    private Group boardLayer;
+    private Group fxLayer;
 
     private Label bannerLabel;
     private Label timerLabel;
@@ -81,6 +98,7 @@ public class GameScreen extends ScreenAdapter {
         hitDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
         missDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
         frame = new ScreenFrame(game.getBatch(), gameplayAtlas.findRegion(RegionNames.BACKGROUND));
+        effects = game.getEffects();
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
         turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
@@ -112,12 +130,15 @@ public class GameScreen extends ScreenAdapter {
         ScreenUtils.clear(0f, 0f, 0f, 0f);
 
         if (winner >= 0) {
-            scores[winner] += WIN_BONUS;
-            game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
-            return;
+            gameOverDelay -= delta;
+            if (gameOverDelay <= 0) {
+                scores[winner] += WIN_BONUS;
+                game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
+                return;
+            }
+        } else {
+            updateTimer(delta);
         }
-
-        updateTimer(delta);
         updateUi();
         frame.stage.act(delta);
         frame.stage.draw();
@@ -153,37 +174,91 @@ public class GameScreen extends ScreenAdapter {
         return !shotFired && winner < 0 && !targetFleet().isShot(row, col);
     }
 
-    private void fire(int row, int col) {
+    /** Launches a shell at the cell; the result is resolved when it lands ({@link #impact}). */
+    private void fire(final int row, final int col) {
         if (!canShoot(row, col)) {
             return;
         }
+        shotFired = true;
+        timer = BattleEffects.FLIGHT_TIME + RESULT_DELAY;
+        statusLabel.setText("Firing at " + cellName(row, col) + "...");
+        statusLabel.setColor(Palette.MUTED);
+        final long launchId = effects.launch();
+        fxLayer.addAction(Actions.delay(BattleEffects.FLIGHT_TIME, Actions.run(new Runnable() {
+            @Override
+            public void run() {
+                impact(row, col, launchId);
+            }
+        })));
+    }
+
+    private void impact(int row, int col, long launchId) {
         Fleet.ShotResult result = targetFleet().receiveShot(row, col);
         if (!result.isValid()) {
-            return; // cell already opened: not a shot
+            return; // cannot happen: canShoot() checked the cell
         }
-        shotFired = true;
         shots[current]++;
-        board.reveal(row, col, result.isHit());
+        effects.impact(launchId, result.isHit());
+        board.revealAnimated(row, col, result.isHit());
         statusLabel.setText(describe(result, row, col));
         statusLabel.setColor(result.isHit() ? Palette.DANGER : Palette.TEXT);
-        if (result.isHit()) {
-            hits[current]++;
-            updateScore();
-            if (targetFleet().isDefeated()) {
-                winner = current;
-                return;
-            }
+        float x = TargetBoard.centerX(col);
+        float y = TargetBoard.centerY(row);
+        if (!result.isHit()) {
+            effects.splash(fxLayer, x, y);
+            return;
         }
-        timer = RESULT_DELAY;
+        hits[current]++;
+        updateScore();
+        effects.explosion(fxLayer, x, y, EXPLOSION_SCALE);
+        float aftermath = 0f;
+        if (result == Fleet.ShotResult.SUNK) {
+            aftermath = sinkShip(targetFleet().shipAt(row, col));
+            timer = Math.max(timer, aftermath + RESULT_DELAY);
+        } else {
+            BattleEffects.shake(boardLayer, HIT_SHAKE, SHAKE_TIME);
+        }
+        if (targetFleet().isDefeated()) {
+            winner = current;
+            gameOverDelay = aftermath + GAME_OVER_PAUSE;
+        }
+    }
+
+    /** Chain of explosions along the ship, a big shake, and the wreck shown on the board. @return seconds it takes */
+    private float sinkShip(Fleet.Ship ship) {
+        for (int k = 0; k < ship.size; k++) {
+            final float x = TargetBoard.centerX(ship.cellCol(k));
+            final float y = TargetBoard.centerY(ship.cellRow(k));
+            fxLayer.addAction(Actions.delay(k * BattleEffects.SINK_STEP, Actions.run(new Runnable() {
+                @Override
+                public void run() {
+                    effects.explosion(fxLayer, x, y, SINK_EXPLOSION_SCALE);
+                }
+            })));
+        }
+        BattleEffects.shake(boardLayer, SINK_SHAKE, SHAKE_TIME + ship.size * BattleEffects.SINK_STEP);
+        board.addWreck(shipImage(ship), true);
+        return ship.size * BattleEffects.SINK_STEP;
+    }
+
+    private Image shipImage(Fleet.Ship ship) {
+        Image image = new Image(gameplayAtlas.findRegion(ship.region));
+        image.setPosition(BoardLayout.shipX(ship.col), BoardLayout.shipY(ship.row, ship.horizontal));
+        image.setRotation(BoardLayout.shipRotation(ship.horizontal));
+        return image;
+    }
+
+    private static String cellName(int row, int col) {
+        return "" + (char) ('A' + row) + (col + 1);
     }
 
     private String describe(Fleet.ShotResult result, int row, int col) {
-        String cellName = "" + (char) ('A' + row) + (col + 1);
+        String cell = cellName(row, col);
         if (result == Fleet.ShotResult.SUNK) {
             ShipType type = ShipType.fromRegion(targetFleet().shipAt(row, col).region);
-            return cellName + ": you sank the " + (type != null ? type.displayName : "ship") + "!";
+            return cell + ": you sank the " + (type != null ? type.displayName : "ship") + "!";
         }
-        return cellName + (result.isHit() ? ": hit!" : ": miss.");
+        return cell + (result.isHit() ? ": hit!" : ": miss.");
     }
 
     private void updateUi() {
@@ -197,9 +272,11 @@ public class GameScreen extends ScreenAdapter {
     }
 
     private void createUi() {
+        boardLayer = new Group();
+        frame.content.addActor(boardLayer);
         Image gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID));
         gridImage.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
-        frame.content.addActor(gridImage);
+        boardLayer.addActor(gridImage);
 
         board = new TargetBoard(skin, hitDrawable, missDrawable, new TargetBoard.Listener() {
             @Override
@@ -220,7 +297,15 @@ public class GameScreen extends ScreenAdapter {
                 }
             }
         }
-        frame.content.addActor(board);
+        for (Fleet.Ship ship : target.getShips()) {
+            if (ship.isSunk()) {
+                board.addWreck(shipImage(ship), false);
+            }
+        }
+        boardLayer.addActor(board);
+        fxLayer = new Group();
+        fxLayer.setTouchable(Touchable.disabled);
+        boardLayer.addActor(fxLayer);
 
         Table banner = new Table();
         bannerLabel = Hud.banner(skin, banner);

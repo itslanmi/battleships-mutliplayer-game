@@ -8,6 +8,8 @@ import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
@@ -22,6 +24,7 @@ import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.model.ShipType;
 import si.um.feri.momcilovic.net.NetSession;
+import si.um.feri.momcilovic.ui.BattleEffects;
 import si.um.feri.momcilovic.ui.BoardLayout;
 import si.um.feri.momcilovic.ui.Hud;
 import si.um.feri.momcilovic.ui.Palette;
@@ -37,6 +40,13 @@ public class NetGameScreen extends ScreenAdapter {
     private static final int TOTAL_HITS = ShipType.totalCells();
     private static final float LOW_TIME_WARNING = 5f;
     private static final float SECTION_GAP = 24f;
+    private static final float GAME_OVER_PAUSE = 2f;
+    private static final float HIT_SHAKE = 6f;
+    private static final float INCOMING_SHAKE = 4f;
+    private static final float SHAKE_TIME = 0.35f;
+    private static final float EXPLOSION_SCALE = 1f;
+    private static final float SINK_EXPLOSION_SCALE = 1.5f;
+    private static final float MILLIS_PER_SECOND = 1000f;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
@@ -64,6 +74,20 @@ public class NetGameScreen extends ScreenAdapter {
     private float timer;
     private float leaveTimer = -1;
 
+    private BattleEffects effects;
+    private Group boardLayer;
+    private Group attackFx;
+    private Group ownFx;
+    /** The shot in flight: its cell, the whistle sound and when it was fired. */
+    private int pendingRow = -1;
+    private int pendingCol = -1;
+    private long launchId;
+    private long launchMillis;
+    /** True from firing until the impact animation starts; no new shot meanwhile. */
+    private boolean resolving = false;
+    private GameOverScreen gameOverScreen;
+    private float gameOverDelay;
+
     private Label shipsLeftLabel;
     private Label bannerLabel, timerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
 
@@ -81,6 +105,7 @@ public class NetGameScreen extends ScreenAdapter {
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         atlas = assetManager.get(AssetDescriptors.GAMEPLAY);
         frame = new ScreenFrame(game.getBatch(), atlas.findRegion(RegionNames.BACKGROUND));
+        effects = game.getEffects();
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
         turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
@@ -106,6 +131,13 @@ public class NetGameScreen extends ScreenAdapter {
     public void render(float delta) {
         ScreenUtils.clear(0f, 0f, 0f, 0f);
 
+        if (gameOverScreen != null) {
+            gameOverDelay -= delta;
+            if (gameOverDelay <= 0) {
+                game.setScreen(gameOverScreen);
+                return;
+            }
+        }
         if (!gameOver) {
             if (!pollNetwork()) return;
             updateTimer(delta);
@@ -121,6 +153,7 @@ public class NetGameScreen extends ScreenAdapter {
 
         boolean showOwn = Gdx.input.isKeyPressed(Input.Keys.TAB);
         attackBoard.setVisible(!showOwn);
+        attackFx.setVisible(!showOwn);
         if (showOwn) {
             attackBoard.hideAim();
         }
@@ -142,13 +175,13 @@ public class NetGameScreen extends ScreenAdapter {
                 case "SHOT":
                     if (p.length == 3 && myTurn == false) {
                         handleIncomingShot(parse(p[1]), parse(p[2]));
-                        if (gameOver) return false;
+                        if (gameOver) return true;
                     }
                     break;
                 case "RESULT":
                     if (p.length >= 4 && awaitingResult) {
                         handleResult(parse(p[1]), parse(p[2]), "HIT".equals(p[3]), p.length > 4 && "SUNK".equals(p[4]));
-                        if (gameOver) return false;
+                        if (gameOver) return true;
                     }
                     break;
                 case "PASS":
@@ -179,7 +212,7 @@ public class NetGameScreen extends ScreenAdapter {
         Fleet.ShotResult result = session.fleet.receiveShot(r, c);
         if (!result.isValid()) return; // off the board or repeated shot: ignore
         oppShots++;
-        incomingBoard.reveal(r, c, result.isHit());
+        showIncoming(r, c, result);
         session.connection.send("RESULT " + r + " " + c + (result.isHit() ? " HIT" : " MISS") + (result == Fleet.ShotResult.SUNK ? " SUNK" : ""));
         if (result.isHit()) {
             oppHits++;
@@ -195,10 +228,15 @@ public class NetGameScreen extends ScreenAdapter {
 
     private void handleResult(int r, int c, boolean hit, boolean sunk) {
         awaitingResult = false;
-        if (r < 0 || c < 0) return;
+        if (r != pendingRow || c != pendingCol) {
+            // the reply must be for the cell we fired at; anything else is ignored
+            resolving = false;
+            effects.cancelLaunch(launchId);
+            return;
+        }
         myShots++;
         attack[r][c] = hit ? 2 : 1;
-        attackBoard.reveal(r, c, hit);
+        showImpact(r, c, hit, sunk);
         if (hit) {
             myHits++;
             if (sunk) {
@@ -234,13 +272,60 @@ public class NetGameScreen extends ScreenAdapter {
     }
 
     private boolean canShoot(int r, int c) {
-        return myTurn && !awaitingResult && !gameOver && attack[r][c] == 0;
+        return myTurn && !awaitingResult && !resolving && !gameOver && attack[r][c] == 0;
     }
 
     private void fire(int r, int c) {
         if (!canShoot(r, c)) return;
         awaitingResult = true;
+        resolving = true;
+        pendingRow = r;
+        pendingCol = c;
+        launchId = effects.launch();
+        launchMillis = System.currentTimeMillis();
+        setStatus("Firing at " + (char) ('A' + r) + (c + 1) + "...", Palette.MUTED);
         session.connection.send("SHOT " + r + " " + c);
+    }
+
+    // ----------------------------------------------------------------- effects
+
+    /**
+     * Plays our shot landing. The game state is already updated; only the visuals wait until the
+     * shell's flight time has passed, so a fast network doesn't skip the animation.
+     */
+    private void showImpact(final int r, final int c, final boolean hit, final boolean sunk) {
+        float flown = (System.currentTimeMillis() - launchMillis) / MILLIS_PER_SECOND;
+        float wait = Math.max(0f, BattleEffects.FLIGHT_TIME - flown);
+        attackFx.addAction(Actions.delay(wait, Actions.run(new Runnable() {
+            @Override
+            public void run() {
+                resolving = false;
+                effects.impact(launchId, hit);
+                attackBoard.revealAnimated(r, c, hit);
+                float x = TargetBoard.centerX(c);
+                float y = TargetBoard.centerY(r);
+                if (hit) {
+                    effects.explosion(attackFx, x, y, sunk ? SINK_EXPLOSION_SCALE : EXPLOSION_SCALE);
+                    BattleEffects.shake(boardLayer, HIT_SHAKE * (sunk ? 2 : 1), SHAKE_TIME);
+                } else {
+                    effects.splash(attackFx, x, y);
+                }
+            }
+        })));
+    }
+
+    /** The opponent's shot landing on our fleet (visible while TAB is held; sound and shake always). */
+    private void showIncoming(int r, int c, Fleet.ShotResult result) {
+        effects.impactSound(result.isHit());
+        incomingBoard.revealAnimated(r, c, result.isHit());
+        float x = TargetBoard.centerX(c);
+        float y = TargetBoard.centerY(r);
+        if (result.isHit()) {
+            effects.explosion(ownFx, x, y, result == Fleet.ShotResult.SUNK ? SINK_EXPLOSION_SCALE : EXPLOSION_SCALE);
+            BattleEffects.shake(boardLayer, INCOMING_SHAKE, SHAKE_TIME);
+        } else {
+            effects.splash(ownFx, x, y);
+        }
     }
 
     private void finish(boolean iWon) {
@@ -253,15 +338,19 @@ public class NetGameScreen extends ScreenAdapter {
         scores[me] = myHits * 100 + (iWon ? 1000 : 0);
         scores[opp] = oppHits * 100 + (iWon ? 0 : 1000);
         session.close();
-        game.setScreen(new GameOverScreen(game, players, accuracies, scores, true, iWon ? me : opp));
+        // let the last explosion play before leaving the board
+        gameOverScreen = new GameOverScreen(game, players, accuracies, scores, true, iWon ? me : opp);
+        gameOverDelay = GAME_OVER_PAUSE;
     }
 
     // ---------------------------------------------------------------------- UI
 
     private void buildUi() {
+        boardLayer = new Group();
+        frame.content.addActor(boardLayer);
         Image grid = new Image(atlas.findRegion(RegionNames.GRID));
         grid.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
-        frame.content.addActor(grid);
+        boardLayer.addActor(grid);
 
         attackBoard = new TargetBoard(skin, hitDrawable, missDrawable, new TargetBoard.Listener() {
             @Override
@@ -286,8 +375,15 @@ public class NetGameScreen extends ScreenAdapter {
         }
 
         ownGroup.addActor(incomingBoard);
-        frame.content.addActor(attackBoard);
-        frame.content.addActor(ownGroup);
+        ownFx = new Group();
+        ownFx.setTouchable(Touchable.disabled);
+        ownGroup.addActor(ownFx);
+
+        attackFx = new Group();
+        attackFx.setTouchable(Touchable.disabled);
+        boardLayer.addActor(attackBoard);
+        boardLayer.addActor(attackFx);
+        boardLayer.addActor(ownGroup);
 
         Table banner = new Table();
         bannerLabel = Hud.banner(skin, banner);

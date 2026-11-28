@@ -6,7 +6,6 @@ import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.AssetDescriptor;
 import com.badlogic.gdx.assets.AssetManager;
-import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
@@ -14,14 +13,14 @@ import com.badlogic.gdx.utils.Logger;
 import com.badlogic.gdx.utils.ScreenUtils;
 
 import si.um.feri.momcilovic.assets.AssetDescriptors;
-import si.um.feri.momcilovic.assets.AssetPaths;
 import si.um.feri.momcilovic.screen.IntroScreen;
+import si.um.feri.momcilovic.ui.BattleEffects;
 
 /** {@link com.badlogic.gdx.ApplicationListener} implementation shared by all platforms. */
 public class MomcilovicBattleshipGame extends Game {
     private SpriteBatch batch;
 
-    private Sound explosionSound;
+    private BattleEffects effects;
 
     private AssetManager assetManager;
 
@@ -43,7 +42,10 @@ public class MomcilovicBattleshipGame extends Game {
         assetManager.load(AssetDescriptors.UI_SKIN);
         assetManager.finishLoading();
 
-        explosionSound = assetManager.get(AssetPaths.UI_SOUND_EXPLOSION, Sound.class);
+        effects = new BattleEffects(
+                assetManager.get(AssetDescriptors.UI_SOUND_DROP),
+                assetManager.get(AssetDescriptors.UI_SOUND_EXPLOSION),
+                assetManager.get(AssetDescriptors.UI_SOUND_MISS));
 
         setScreen(new IntroScreen(this));
     }
@@ -51,6 +53,7 @@ public class MomcilovicBattleshipGame extends Game {
 
     @Override
     public void dispose() {
+        effects.dispose();
         assetManager.dispose();
         batch.dispose();
     }
@@ -67,7 +70,7 @@ public class MomcilovicBattleshipGame extends Game {
         return batch;
     }
 
-    public Sound getExplosionSound() {
-        return explosionSound;
+    public BattleEffects getEffects() {
+        return effects;
     }
 }
