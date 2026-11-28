@@ -16,8 +16,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
-import com.badlogic.gdx.utils.viewport.FitViewport;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
 
@@ -47,7 +46,7 @@ public class IntroScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
+        viewport = new ExtendViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
         stage = new Stage(viewport, game.getBatch());
 
         // assets are loaded once in MomcilovicBattleshipGame.create(); loading them again would leak references
@@ -89,7 +88,7 @@ public class IntroScreen extends ScreenAdapter {
 
     private void addBackground() {
         Image background = new Image(gameplayAtlas.findRegion(RegionNames.BACKGROUND));
-        background.setSize(viewport.getWorldWidth(), viewport.getWorldHeight());
+        background.setFillParent(true);
         stage.addActor(background);
     }
 
