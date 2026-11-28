@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.Touchable;
@@ -21,20 +22,29 @@ import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.model.ShipType;
+import si.um.feri.momcilovic.model.TurnClock;
 import si.um.feri.momcilovic.ui.BattleEffects;
 import si.um.feri.momcilovic.ui.BoardLayout;
+import si.um.feri.momcilovic.ui.HandoverOverlay;
 import si.um.feri.momcilovic.ui.Hud;
 import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.ui.ScreenFrame;
 import si.um.feri.momcilovic.ui.TargetBoard;
+import si.um.feri.momcilovic.ui.TurnTimerBar;
 
-/** Hot-seat battle: both players share one PC and take turns firing at each other's fleet. */
+/**
+ * Hot-seat battle: both players share one PC. A hit lets you fire again with a fresh clock; a miss
+ * or running out of time passes the turn. Between turns a "pass the computer" card covers the board
+ * and the clock waits until the next player is ready.
+ */
 public class GameScreen extends ScreenAdapter {
 
-    /** Seconds the shot result stays on screen before the turn passes. */
-    private static final float RESULT_DELAY = 2f;
-    private static final float LOW_TIME_WARNING = 5f;
+    /** How long a miss / timeout stays on screen before the hand-over card. */
+    private static final float TURN_END_PAUSE = 1.4f;
+    /** Short beat after a hit's explosion before the clock runs again. */
+    private static final float HIT_PAUSE = 0.4f;
     private static final int WIN_BONUS = 1000;
+    private static final float MILLIS_PER_SECOND = 1000f;
     private static final float SECTION_GAP = 24f;
     /** Pause after the final explosion before the game-over screen. */
     private static final float GAME_OVER_PAUSE = 1.5f;
@@ -61,10 +71,9 @@ public class GameScreen extends ScreenAdapter {
     private final int[] shots = new int[2];
     private final int[] hits = new int[2];
     private final float[] scores = new float[2];
-    private long turnStartTime;
-    /** One shot per turn: the board is locked from the shot until the turn passes. */
-    private boolean shotFired = false;
+    private TurnClock clock;
     private int winner = -1;
+    private boolean firstTurn = true;
     private float gameOverDelay;
 
     private BattleEffects effects;
@@ -73,7 +82,7 @@ public class GameScreen extends ScreenAdapter {
     private Group fxLayer;
 
     private Label bannerLabel;
-    private Label timerLabel;
+    private TurnTimerBar timerBar;
     private Label shotsLabel;
     private Label hitsLabel;
     private Label accuracyLabel;
@@ -81,8 +90,6 @@ public class GameScreen extends ScreenAdapter {
     private Label shipsLeftLabel;
     private TargetBoard board;
     private Label statusLabel;
-    private float timer;
-    private float turnDuration;
 
     public GameScreen(MomcilovicBattleshipGame game, String[] playersNames, Fleet player1Fleet, Fleet player2Fleet) {
         this.game = game;
@@ -101,13 +108,13 @@ public class GameScreen extends ScreenAdapter {
         effects = game.getEffects();
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
-        turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
-        timer = turnDuration;
-        turnStartTime = System.currentTimeMillis();
+        clock = new TurnClock(GameSettings.turnDurationSeconds(
+            prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME)));
 
         createUi();
-        statusLabel.setText(players[current] + ", pick a target.");
         Gdx.input.setInputProcessor(frame.stage);
+        showHandover(players[current] + " fires first",
+            "Pass the computer to " + players[current] + ". " + players[1 - current] + ", no peeking!");
     }
 
     @Override
@@ -136,8 +143,10 @@ public class GameScreen extends ScreenAdapter {
                 game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
                 return;
             }
-        } else {
-            updateTimer(delta);
+        } else if (clock.tick(delta)) {
+            board.hideAim();
+            setStatus("Time's up, " + players[current] + "!", Palette.DANGER);
+            later(TURN_END_PAUSE, this::endTurn);
         }
         updateUi();
         frame.stage.act(delta);
@@ -152,47 +161,59 @@ public class GameScreen extends ScreenAdapter {
         return shots[player] == 0 ? 0 : hits[player] * 100f / shots[player];
     }
 
-    private void updateTimer(float delta) {
-        timer -= delta;
-        if (timer <= 0) {
-            switchTurn();
-        }
+    /** Runs code after a delay on the stage root, so it survives board rebuilds. */
+    private void later(float seconds, Runnable task) {
+        frame.stage.addAction(Actions.delay(seconds, Actions.run(task)));
     }
 
-    private void switchTurn() {
-        current = 1 - current;
-        timer = turnDuration;
-        turnStartTime = System.currentTimeMillis();
-        shotFired = false;
+    // ------------------------------------------------------------ turn flow
+
+    private void endTurn() {
+        if (winner >= 0) {
+            return;
+        }
+        int next = 1 - current;
+        showHandover(players[next] + "'s turn",
+            "Pass the computer to " + players[next] + ". The clock starts when you are ready.");
+    }
+
+    private void showHandover(String title, String message) {
+        new HandoverOverlay(skin, title, message, this::startNextTurn).showOn(frame.stage);
+    }
+
+    /** Called when the player in front of the screen pressed "I'm ready". */
+    private void startNextTurn() {
+        if (!firstTurn) {
+            current = 1 - current;
+        }
+        firstTurn = false;
         frame.content.clearChildren();
         createUi();
-        statusLabel.setText(players[current] + ", pick a target.");
-        statusLabel.setColor(Palette.TEXT);
+        clock.startTurn();
+        setStatus(players[current] + ", pick a target.", Palette.TEXT);
     }
 
     private boolean canShoot(int row, int col) {
-        return !shotFired && winner < 0 && !targetFleet().isShot(row, col);
+        return clock.canFire() && winner < 0 && !targetFleet().isShot(row, col);
     }
 
     /** Launches a shell at the cell; the result is resolved when it lands ({@link #impact}). */
     private void fire(final int row, final int col) {
-        if (!canShoot(row, col)) {
+        if (!canShoot(row, col) || !clock.fire()) {
             return;
         }
-        shotFired = true;
-        timer = BattleEffects.FLIGHT_TIME + RESULT_DELAY;
-        statusLabel.setText("Firing at " + cellName(row, col) + "...");
-        statusLabel.setColor(Palette.MUTED);
+        final float aimSeconds = clock.getElapsed();
+        setStatus("Firing at " + cellName(row, col) + "...", Palette.MUTED);
         final long launchId = effects.launch();
         fxLayer.addAction(Actions.delay(BattleEffects.FLIGHT_TIME, Actions.run(new Runnable() {
             @Override
             public void run() {
-                impact(row, col, launchId);
+                impact(row, col, launchId, aimSeconds);
             }
         })));
     }
 
-    private void impact(int row, int col, long launchId) {
+    private void impact(int row, int col, long launchId, float aimSeconds) {
         Fleet.ShotResult result = targetFleet().receiveShot(row, col);
         if (!result.isValid()) {
             return; // cannot happen: canShoot() checked the cell
@@ -200,28 +221,41 @@ public class GameScreen extends ScreenAdapter {
         shots[current]++;
         effects.impact(launchId, result.isHit());
         board.revealAnimated(row, col, result.isHit());
-        statusLabel.setText(describe(result, row, col));
-        statusLabel.setColor(result.isHit() ? Palette.DANGER : Palette.TEXT);
         float x = TargetBoard.centerX(col);
         float y = TargetBoard.centerY(row);
+
         if (!result.isHit()) {
             effects.splash(fxLayer, x, y);
+            clock.miss();
+            setStatus(cellName(row, col) + ": miss.", Palette.TEXT);
+            later(TURN_END_PAUSE, this::endTurn);
             return;
         }
+
         hits[current]++;
-        updateScore();
+        updateScore(aimSeconds);
         effects.explosion(fxLayer, x, y, EXPLOSION_SCALE);
         float aftermath = 0f;
         if (result == Fleet.ShotResult.SUNK) {
             aftermath = sinkShip(targetFleet().shipAt(row, col));
-            timer = Math.max(timer, aftermath + RESULT_DELAY);
         } else {
             BattleEffects.shake(boardLayer, HIT_SHAKE, SHAKE_TIME);
         }
         if (targetFleet().isDefeated()) {
+            clock.gameOver();
             winner = current;
             gameOverDelay = aftermath + GAME_OVER_PAUSE;
+            setStatus(players[current] + " sank the whole fleet!", Palette.ACCENT);
+            return;
         }
+        setStatus(describeHit(result, row, col) + " Fire again!", Palette.ACCENT);
+        // the clock stays paused during the explosions, then refills for the bonus shot
+        later(aftermath + HIT_PAUSE, new Runnable() {
+            @Override
+            public void run() {
+                clock.hit();
+            }
+        });
     }
 
     /** Chain of explosions along the ship, a big shake, and the wreck shown on the board. @return seconds it takes */
@@ -252,18 +286,24 @@ public class GameScreen extends ScreenAdapter {
         return "" + (char) ('A' + row) + (col + 1);
     }
 
-    private String describe(Fleet.ShotResult result, int row, int col) {
+    private String describeHit(Fleet.ShotResult result, int row, int col) {
         String cell = cellName(row, col);
         if (result == Fleet.ShotResult.SUNK) {
             ShipType type = ShipType.fromRegion(targetFleet().shipAt(row, col).region);
             return cell + ": you sank the " + (type != null ? type.displayName : "ship") + "!";
         }
-        return cell + (result.isHit() ? ": hit!" : ": miss.");
+        return cell + ": hit!";
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private void setStatus(String text, Color color) {
+        statusLabel.setText(text);
+        statusLabel.setColor(color);
     }
 
     private void updateUi() {
-        timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
-        timerLabel.setColor(timer < LOW_TIME_WARNING ? Palette.DANGER : Palette.TEXT);
+        timerBar.update(clock);
         shotsLabel.setText(String.valueOf(shots[current]));
         hitsLabel.setText(hits[current] + " / " + ShipType.totalCells());
         accuracyLabel.setText(Math.round(accuracy(current)) + "%");
@@ -313,7 +353,7 @@ public class GameScreen extends ScreenAdapter {
         frame.content.addActor(banner);
 
         Table panel = Hud.panel(skin);
-        timerLabel = Hud.stat(panel, skin, "Time");
+        timerBar = Hud.timer(panel, skin, "Time");
         Hud.gap(panel, SECTION_GAP);
         shotsLabel = Hud.stat(panel, skin, "Shots");
         hitsLabel = Hud.stat(panel, skin, "Hits");
@@ -322,6 +362,8 @@ public class GameScreen extends ScreenAdapter {
         Hud.gap(panel, SECTION_GAP);
         shipsLeftLabel = Hud.stat(panel, skin, "Ships left");
         Hud.line(panel, skin, "Opponent: " + players[1 - current]).setColor(Palette.MUTED);
+        Hud.gap(panel, SECTION_GAP);
+        Hud.line(panel, skin, "Hit = fire again. Miss or time out = turn passes.").setColor(Palette.MUTED);
         frame.content.addActor(panel);
 
         statusLabel = Hud.status(skin);
@@ -330,9 +372,10 @@ public class GameScreen extends ScreenAdapter {
         updateUi();
     }
 
-    private void updateScore() {
-        long timeTaken = System.currentTimeMillis() - turnStartTime;
-        float score = (turnDuration * 1000 - timeTaken) * (accuracy(current) / 1000.0f);
+    /** Faster, more accurate shots score more; same formula as before, per shot. */
+    private void updateScore(float aimSeconds) {
+        float timeTakenMillis = aimSeconds * MILLIS_PER_SECOND;
+        float score = (clock.getDuration() * MILLIS_PER_SECOND - timeTakenMillis) * (accuracy(current) / 1000.0f);
         scores[current] += Math.max(0, Math.round(score));
     }
 }

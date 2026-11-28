@@ -63,11 +63,23 @@ public final class Hud {
         return value;
     }
 
+    /** The draining move-clock bar, full panel width. */
+    public static TurnTimerBar timer(Table panel, Skin skin, String caption) {
+        TurnTimerBar bar = new TurnTimerBar(skin, caption, innerWidth());
+        panel.add(bar).colspan(2).left();
+        panel.row();
+        return bar;
+    }
+
+    private static float innerWidth() {
+        return BoardLayout.PANEL_WIDTH - 2 * PANEL_PAD;
+    }
+
     /** A full-width wrapping line of text. */
     public static Label line(Table panel, Skin skin, String text) {
         Label label = new Label(text, skin);
         label.setWrap(true);
-        panel.add(label).colspan(2).width(BoardLayout.PANEL_WIDTH - 2 * PANEL_PAD).left();
+        panel.add(label).colspan(2).width(innerWidth()).left();
         panel.row();
         return label;
     }
