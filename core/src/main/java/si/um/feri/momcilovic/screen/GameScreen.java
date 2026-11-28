@@ -7,22 +7,23 @@ import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
-import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
-import com.badlogic.gdx.utils.viewport.Viewport;
 
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
-import si.um.feri.momcilovic.config.GameConfig;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
+import si.um.feri.momcilovic.model.ShipType;
+import si.um.feri.momcilovic.ui.BoardLayout;
+import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.ScreenFrame;
 
 /** Hot-seat battle: both players share one PC and take turns firing at each other's fleet. */
 public class GameScreen extends ScreenAdapter {
@@ -31,12 +32,12 @@ public class GameScreen extends ScreenAdapter {
     private static final float RESULT_DELAY = 2f;
     private static final float LOW_TIME_WARNING = 5f;
     private static final int WIN_BONUS = 1000;
+    private static final float SECTION_GAP = 24f;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
 
-    private Viewport viewport;
-    private Stage stage;
+    private ScreenFrame frame;
 
     private Skin skin;
     private TextureAtlas gameplayAtlas;
@@ -55,11 +56,13 @@ public class GameScreen extends ScreenAdapter {
     private boolean shotFired = false;
     private int winner = -1;
 
-    private Label playerNameLabel;
+    private Label bannerLabel;
     private Label timerLabel;
     private Label shotsLabel;
+    private Label hitsLabel;
     private Label accuracyLabel;
     private Label scoreLabel;
+    private Label statusLabel;
     private float timer;
     private float turnDuration;
 
@@ -72,13 +75,11 @@ public class GameScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
-        stage = new Stage(viewport, game.getBatch());
-
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
         hitDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
         missDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
+        frame = new ScreenFrame(game.getBatch(), gameplayAtlas.findRegion(RegionNames.BACKGROUND));
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
         turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
@@ -86,12 +87,13 @@ public class GameScreen extends ScreenAdapter {
         turnStartTime = System.currentTimeMillis();
 
         createUi();
-        Gdx.input.setInputProcessor(stage);
+        statusLabel.setText(players[current] + ", pick a target.");
+        Gdx.input.setInputProcessor(frame.stage);
     }
 
     @Override
     public void resize(int width, int height) {
-        viewport.update(width, height, true);
+        frame.resize(width, height);
     }
 
     @Override
@@ -101,7 +103,7 @@ public class GameScreen extends ScreenAdapter {
 
     @Override
     public void dispose() {
-        stage.dispose();
+        frame.dispose();
     }
 
     @Override
@@ -116,8 +118,8 @@ public class GameScreen extends ScreenAdapter {
 
         updateTimer(delta);
         updateUi();
-        stage.act(delta);
-        stage.draw();
+        frame.stage.act(delta);
+        frame.stage.draw();
     }
 
     private Fleet targetFleet() {
@@ -140,8 +142,9 @@ public class GameScreen extends ScreenAdapter {
         timer = turnDuration;
         turnStartTime = System.currentTimeMillis();
         shotFired = false;
-        stage.clear();
+        frame.content.clearChildren();
         createUi();
+        statusLabel.setText(players[current] + ", pick a target.");
     }
 
     private void fire(int row, int col, Image cell) {
@@ -156,6 +159,7 @@ public class GameScreen extends ScreenAdapter {
         shots[current]++;
         cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
         cell.getColor().a = 1;
+        statusLabel.setText(describe(result, row, col));
         if (result.isHit()) {
             hits[current]++;
             updateScore();
@@ -167,31 +171,35 @@ public class GameScreen extends ScreenAdapter {
         timer = RESULT_DELAY;
     }
 
+    private String describe(Fleet.ShotResult result, int row, int col) {
+        String cellName = "" + (char) ('A' + row) + (col + 1);
+        if (result == Fleet.ShotResult.SUNK) {
+            ShipType type = ShipType.fromRegion(targetFleet().shipAt(row, col).region);
+            return cellName + ": you sank the " + (type != null ? type.displayName : "ship") + "!";
+        }
+        return cellName + (result.isHit() ? ": hit!" : ": miss.");
+    }
+
     private void updateUi() {
-        playerNameLabel.setText(players[current]);
-        timerLabel.setText("Time: " + Math.max(0, (int) Math.ceil(timer)) + "s");
+        timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
         timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
-        shotsLabel.setText("Shots: \n" + shots[current]);
-        accuracyLabel.setText("Accuracy: \n" + Math.round(accuracy(current)) + "%");
-        scoreLabel.setText("Score: \n" + Math.round(scores[current]));
+        shotsLabel.setText(String.valueOf(shots[current]));
+        hitsLabel.setText(hits[current] + " / " + ShipType.totalCells());
+        accuracyLabel.setText(Math.round(accuracy(current)) + "%");
+        scoreLabel.setText(String.valueOf(Math.round(scores[current])));
     }
 
     private void createUi() {
-        Image backgroundImage = new Image(gameplayAtlas.findRegion(RegionNames.BACKGROUND));
-        backgroundImage.setFillParent(true);
-        stage.addActor(backgroundImage);
-
         Image gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID));
-        gridImage.setPosition(4 * GameConfig.CELL_SIZE, 2 * GameConfig.CELL_SIZE);
-        stage.addActor(gridImage);
+        gridImage.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
+        frame.content.addActor(gridImage);
 
         Fleet target = targetFleet();
         for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
             for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
-                boolean opened = target.isShot(i, j);
                 final Image cell = new Image(target.shipAt(i, j) != null ? hitDrawable : missDrawable);
-                cell.setPosition((5 + j) * GameConfig.CELL_SIZE, (11 - i) * GameConfig.CELL_SIZE);
-                cell.getColor().a = opened ? 1 : 0; // invisible cells still receive clicks
+                cell.setPosition(BoardLayout.cellX(j), BoardLayout.cellY(i));
+                cell.getColor().a = target.isShot(i, j) ? 1 : 0; // invisible cells still receive clicks
                 final int row = i;
                 final int col = j;
                 cell.addListener(new ClickListener() {
@@ -200,29 +208,28 @@ public class GameScreen extends ScreenAdapter {
                         fire(row, col, cell);
                     }
                 });
-                stage.addActor(cell);
+                frame.content.addActor(cell);
             }
         }
 
-        playerNameLabel = new Label(players[current], skin, "title");
-        playerNameLabel.setPosition(10 * GameConfig.CELL_SIZE, GameConfig.HUD_HEIGHT - GameConfig.CELL_SIZE - 10);
-        stage.addActor(playerNameLabel);
+        Table banner = new Table();
+        bannerLabel = Hud.banner(skin, banner);
+        bannerLabel.setText(players[current] + "'s turn");
+        frame.content.addActor(banner);
 
-        timerLabel = new Label("", skin);
-        timerLabel.setPosition(GameConfig.CELL_SIZE, 11 * GameConfig.CELL_SIZE);
-        stage.addActor(timerLabel);
+        Table panel = Hud.panel();
+        timerLabel = Hud.stat(panel, skin, "Time");
+        Hud.gap(panel, SECTION_GAP);
+        shotsLabel = Hud.stat(panel, skin, "Shots");
+        hitsLabel = Hud.stat(panel, skin, "Hits");
+        accuracyLabel = Hud.stat(panel, skin, "Accuracy");
+        scoreLabel = Hud.stat(panel, skin, "Score");
+        Hud.gap(panel, SECTION_GAP);
+        Hud.line(panel, skin, "Opponent: " + players[1 - current]);
+        frame.content.addActor(panel);
 
-        shotsLabel = new Label("", skin);
-        shotsLabel.setPosition(GameConfig.CELL_SIZE, 9 * GameConfig.CELL_SIZE);
-        stage.addActor(shotsLabel);
-
-        accuracyLabel = new Label("", skin);
-        accuracyLabel.setPosition(GameConfig.CELL_SIZE, 7 * GameConfig.CELL_SIZE);
-        stage.addActor(accuracyLabel);
-
-        scoreLabel = new Label("", skin);
-        scoreLabel.setPosition(GameConfig.CELL_SIZE, 5 * GameConfig.CELL_SIZE);
-        stage.addActor(scoreLabel);
+        statusLabel = Hud.status(skin);
+        frame.content.addActor(statusLabel);
 
         updateUi();
     }

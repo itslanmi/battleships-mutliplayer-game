@@ -15,8 +15,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.ui.TextField;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
+import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
 import java.io.IOException;
@@ -40,6 +41,9 @@ public class LanLobbyScreen extends ScreenAdapter {
     private static final String PREFS_NAME = "settingsPreferences";
     private static final String LAN_NAME_KEY = "lanPlayerName";
     private static final int DEFAULT_PORT = 45455;
+    private static final float GAMES_LIST_WIDTH = 760f;
+    private static final float GAMES_LIST_HEIGHT = 260f;
+    private static final float EMPTY_LIST_PAD = 20f;
 
     private enum State {BROWSE, HOSTING, HANDSHAKE}
 
@@ -78,7 +82,7 @@ public class LanLobbyScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
+        viewport = new ExtendViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
         stage = new Stage(viewport, game.getBatch());
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
@@ -93,7 +97,7 @@ public class LanLobbyScreen extends ScreenAdapter {
         searchField = new TextField("", skin);
         searchField.setMessageText("Search games...");
         ipField = new TextField("", skin);
-        ipField.setMessageText("Host IP (optional)");
+        ipField.setMessageText("Host IP");
         messageLabel = new Label("", skin);
 
         listener = new LanDiscovery.Listener();
@@ -211,7 +215,7 @@ public class LanLobbyScreen extends ScreenAdapter {
         gamesTable.top();
         ScrollPane scroll = new ScrollPane(gamesTable, skin);
         scroll.setScrollingDisabled(true, false);
-        table.add(scroll).colspan(2).width(760).height(260).row();
+        table.add(scroll).colspan(2).width(GAMES_LIST_WIDTH).height(GAMES_LIST_HEIGHT).row();
 
         table.add(new Label("Or by IP:", skin)).left();
         Table ipRow = new Table();
@@ -290,7 +294,10 @@ public class LanLobbyScreen extends ScreenAdapter {
             gamesTable.add(row).fillX().expandX().pad(4).row();
         }
         if (shown == 0) {
-            gamesTable.add(new Label(all.isEmpty() ? "Searching for games on your network..." : "No games match your search.", skin)).pad(20);
+            Label empty = new Label(all.isEmpty() ? "Searching for games on your network..." : "No games match your search.", skin);
+            empty.setWrap(true);
+            empty.setAlignment(Align.center);
+            gamesTable.add(empty).width(GAMES_LIST_WIDTH - 2 * EMPTY_LIST_PAD).pad(EMPTY_LIST_PAD);
         }
     }
 

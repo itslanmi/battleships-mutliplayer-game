@@ -5,26 +5,28 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.Preferences;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
 import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
-import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
+import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
-import com.badlogic.gdx.utils.viewport.Viewport;
 
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
-import si.um.feri.momcilovic.config.GameConfig;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
+import si.um.feri.momcilovic.model.ShipType;
 import si.um.feri.momcilovic.net.NetSession;
+import si.um.feri.momcilovic.ui.BoardLayout;
+import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.ScreenFrame;
 
 /**
  * The LAN battle. Each machine only knows its own fleet; shots and results travel over the connection.
@@ -32,7 +34,9 @@ import si.um.feri.momcilovic.net.NetSession;
  */
 public class NetGameScreen extends ScreenAdapter {
 
-    private static final int TOTAL_HITS = 17;
+    private static final int TOTAL_HITS = ShipType.totalCells();
+    private static final float LOW_TIME_WARNING = 5f;
+    private static final float SECTION_GAP = 24f;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
@@ -40,8 +44,7 @@ public class NetGameScreen extends ScreenAdapter {
     private final String[] players;
     private final int me;
 
-    private Viewport viewport;
-    private Stage stage;
+    private ScreenFrame frame;
     private Skin skin;
     private TextureAtlas atlas;
 
@@ -61,7 +64,7 @@ public class NetGameScreen extends ScreenAdapter {
     private float timer;
     private float leaveTimer = -1;
 
-    private Label nameLabel, turnLabel, timerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
+    private Label bannerLabel, timerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
 
     public NetGameScreen(MomcilovicBattleshipGame game, NetSession session) {
         this.game = game;
@@ -74,10 +77,9 @@ public class NetGameScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
-        stage = new Stage(viewport, game.getBatch());
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         atlas = assetManager.get(AssetDescriptors.GAMEPLAY);
+        frame = new ScreenFrame(game.getBatch(), atlas.findRegion(RegionNames.BACKGROUND));
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
         turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
@@ -86,17 +88,17 @@ public class NetGameScreen extends ScreenAdapter {
         hitDrawable = new TextureRegionDrawable(atlas.findRegion(RegionNames.GRID_HIT));
         missDrawable = new TextureRegionDrawable(atlas.findRegion(RegionNames.GRID_MISS));
         buildUi();
-        Gdx.input.setInputProcessor(stage);
+        Gdx.input.setInputProcessor(frame.stage);
     }
 
     @Override
     public void resize(int width, int height) {
-        viewport.update(width, height, true);
+        frame.resize(width, height);
     }
 
     @Override
     public void hide() {
-        stage.dispose();
+        frame.dispose();
     }
 
     @Override
@@ -119,11 +121,11 @@ public class NetGameScreen extends ScreenAdapter {
         boolean showOwn = Gdx.input.isKeyPressed(Input.Keys.TAB);
         attackGroup.setVisible(!showOwn);
         ownGroup.setVisible(showOwn);
-        viewLabel.setText(showOwn ? "Your fleet" : "Enemy waters (hold TAB: your fleet)");
+        viewLabel.setText(showOwn ? "Showing: your fleet" : "Showing: enemy waters\nHold TAB to see your fleet");
         updateLabels();
 
-        stage.act(delta);
-        stage.draw();
+        frame.stage.act(delta);
+        frame.stage.draw();
     }
 
     // -------------------------------------------------------------- game logic
@@ -250,13 +252,9 @@ public class NetGameScreen extends ScreenAdapter {
     // ---------------------------------------------------------------------- UI
 
     private void buildUi() {
-        Image background = new Image(atlas.findRegion(RegionNames.BACKGROUND));
-        background.setFillParent(true);
-        stage.addActor(background);
-
         Image grid = new Image(atlas.findRegion(RegionNames.GRID));
-        grid.setPosition(4 * GameConfig.CELL_SIZE, 2 * GameConfig.CELL_SIZE);
-        stage.addActor(grid);
+        grid.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
+        frame.content.addActor(grid);
 
         attackGroup = new Group();
         ownGroup = new Group();
@@ -264,20 +262,15 @@ public class NetGameScreen extends ScreenAdapter {
 
         for (Fleet.Ship pl : session.fleet.getShips()) {
             Image boat = new Image(new TextureRegionDrawable(atlas.findRegion(pl.region)));
-            float x = (5 + pl.col) * GameConfig.CELL_SIZE;
-            if (pl.horizontal) {
-                boat.setPosition(x, (11 - pl.row) * GameConfig.CELL_SIZE);
-            } else {
-                boat.setPosition(x, (12 - pl.row) * GameConfig.CELL_SIZE);
-                boat.setRotation(-90);
-            }
+            boat.setPosition(BoardLayout.shipX(pl.col), BoardLayout.shipY(pl.row, pl.horizontal));
+            boat.setRotation(BoardLayout.shipRotation(pl.horizontal));
             ownGroup.addActor(boat);
         }
 
-        for (int i = 0; i < 10; i++) {
-            for (int j = 0; j < 10; j++) {
-                float x = (5 + j) * GameConfig.CELL_SIZE;
-                float y = (11 - i) * GameConfig.CELL_SIZE;
+        for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
+            for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
+                float x = BoardLayout.cellX(j);
+                float y = BoardLayout.cellY(i);
 
                 Image cell = new Image(missDrawable);
                 cell.setPosition(x, y);
@@ -299,44 +292,36 @@ public class NetGameScreen extends ScreenAdapter {
                 ownGroup.addActor(in);
             }
         }
-        stage.addActor(attackGroup);
-        stage.addActor(ownGroup);
+        frame.content.addActor(attackGroup);
+        frame.content.addActor(ownGroup);
 
-        float cs = GameConfig.CELL_SIZE;
-        nameLabel = new Label(players[me], skin, "title");
-        nameLabel.setPosition(10 * cs, GameConfig.HUD_HEIGHT - cs - 10);
-        stage.addActor(nameLabel);
+        Table banner = new Table();
+        bannerLabel = Hud.banner(skin, banner);
+        frame.content.addActor(banner);
 
-        turnLabel = new Label("", skin);
-        turnLabel.setPosition(cs, 12 * cs);
-        stage.addActor(turnLabel);
-        timerLabel = new Label("", skin);
-        timerLabel.setPosition(cs, 10 * cs);
-        stage.addActor(timerLabel);
-        shotsLabel = new Label("", skin);
-        shotsLabel.setPosition(cs, 8 * cs);
-        stage.addActor(shotsLabel);
-        accuracyLabel = new Label("", skin);
-        accuracyLabel.setPosition(cs, 6 * cs);
-        stage.addActor(accuracyLabel);
-        scoreLabel = new Label("", skin);
-        scoreLabel.setPosition(cs, 4 * cs);
-        stage.addActor(scoreLabel);
+        Table panel = Hud.panel();
+        Hud.line(panel, skin, players[me] + " vs " + players[1 - me]);
+        Hud.gap(panel, SECTION_GAP);
+        timerLabel = Hud.stat(panel, skin, "Time");
+        Hud.gap(panel, SECTION_GAP);
+        shotsLabel = Hud.stat(panel, skin, "Shots");
+        scoreLabel = Hud.stat(panel, skin, "Hits");
+        accuracyLabel = Hud.stat(panel, skin, "Accuracy");
+        Hud.gap(panel, SECTION_GAP);
+        viewLabel = Hud.line(panel, skin, "");
+        frame.content.addActor(panel);
 
-        viewLabel = new Label("", skin);
-        viewLabel.setPosition(5 * cs, 1.2f * cs);
-        stage.addActor(viewLabel);
-        statusLabel = new Label(myTurn ? "You shoot first!" : "Opponent shoots first.", skin);
-        statusLabel.setPosition(5 * cs, 0.4f * cs);
-        stage.addActor(statusLabel);
+        statusLabel = Hud.status(skin);
+        statusLabel.setText(myTurn ? "You shoot first!" : players[1 - me] + " shoots first.");
+        frame.content.addActor(statusLabel);
     }
 
     private void updateLabels() {
-        turnLabel.setText(gameOver ? "" : myTurn ? "YOUR TURN" : players[1 - me] + "'s turn");
-        timerLabel.setText("Time: \n" + Math.max(0, (int) timer) + "s");
-        timerLabel.setColor(timer < 5 ? 1 : 1, timer < 5 ? 0 : 1, timer < 5 ? 0 : 1, 1);
-        shotsLabel.setText("Shots: \n" + myShots);
-        accuracyLabel.setText("Accuracy: \n" + (myShots == 0 ? 0 : Math.round(myHits * 100f / myShots)) + "%");
-        scoreLabel.setText("Hits: \n" + myHits + " / " + TOTAL_HITS);
+        bannerLabel.setText(gameOver ? "Game over" : myTurn ? "Your turn" : players[1 - me] + "'s turn");
+        timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
+        timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
+        shotsLabel.setText(String.valueOf(myShots));
+        accuracyLabel.setText((myShots == 0 ? 0 : Math.round(myHits * 100f / myShots)) + "%");
+        scoreLabel.setText(myHits + " / " + TOTAL_HITS);
     }
 }
