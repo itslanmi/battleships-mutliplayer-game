@@ -23,6 +23,7 @@ import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
 import si.um.feri.momcilovic.model.ShipType;
+import si.um.feri.momcilovic.model.TurnClock;
 import si.um.feri.momcilovic.net.NetSession;
 import si.um.feri.momcilovic.ui.BattleEffects;
 import si.um.feri.momcilovic.ui.BoardLayout;
@@ -30,6 +31,7 @@ import si.um.feri.momcilovic.ui.Hud;
 import si.um.feri.momcilovic.ui.Palette;
 import si.um.feri.momcilovic.ui.ScreenFrame;
 import si.um.feri.momcilovic.ui.TargetBoard;
+import si.um.feri.momcilovic.ui.TurnTimerBar;
 
 /**
  * The LAN battle. Each machine only knows its own fleet; shots and results travel over the connection.
@@ -38,7 +40,6 @@ import si.um.feri.momcilovic.ui.TargetBoard;
 public class NetGameScreen extends ScreenAdapter {
 
     private static final int TOTAL_HITS = ShipType.totalCells();
-    private static final float LOW_TIME_WARNING = 5f;
     private static final float SECTION_GAP = 24f;
     private static final float GAME_OVER_PAUSE = 2f;
     private static final float HIT_SHAKE = 6f;
@@ -70,8 +71,8 @@ public class NetGameScreen extends ScreenAdapter {
     private boolean awaitingResult = false;
     private boolean gameOver = false;
     private int myShots, myHits, oppShots, oppHits;
-    private float turnDuration;
-    private float timer;
+    /** Runs for whoever's turn it is; on the opponent's turn it mirrors their clock (display only). */
+    private TurnClock clock;
     private float leaveTimer = -1;
 
     private BattleEffects effects;
@@ -89,7 +90,8 @@ public class NetGameScreen extends ScreenAdapter {
     private float gameOverDelay;
 
     private Label shipsLeftLabel;
-    private Label bannerLabel, timerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
+    private TurnTimerBar timerBar;
+    private Label bannerLabel, shotsLabel, accuracyLabel, scoreLabel, statusLabel, viewLabel;
 
     public NetGameScreen(MomcilovicBattleshipGame game, NetSession session) {
         this.game = game;
@@ -108,8 +110,9 @@ public class NetGameScreen extends ScreenAdapter {
         effects = game.getEffects();
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
-        turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
-        timer = turnDuration;
+        clock = new TurnClock(GameSettings.turnDurationSeconds(
+            prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME)));
+        clock.startTurn();
 
         hitDrawable = new TextureRegionDrawable(atlas.findRegion(RegionNames.GRID_HIT));
         missDrawable = new TextureRegionDrawable(atlas.findRegion(RegionNames.GRID_MISS));
@@ -185,7 +188,10 @@ public class NetGameScreen extends ScreenAdapter {
                     }
                     break;
                 case "PASS":
-                    startMyTurn();
+                    if (!myTurn) {
+                        setStatus(players[1 - me] + " ran out of time. Your turn!", Palette.GOOD);
+                        startMyTurn();
+                    }
                     break;
                 case "LEAVE":
                     setStatus("Opponent left the game.", Palette.DANGER);
@@ -219,6 +225,8 @@ public class NetGameScreen extends ScreenAdapter {
             setStatus(result == Fleet.ShotResult.SUNK ? "Your ship was sunk!" : "Your ship was hit!", Palette.DANGER);
             if (oppHits == TOTAL_HITS) {
                 finish(false);
+            } else {
+                clock.startTurn(); // their hit refills their clock, same as on their screen
             }
         } else {
             setStatus("Opponent missed. Your turn!", Palette.GOOD);
@@ -232,6 +240,7 @@ public class NetGameScreen extends ScreenAdapter {
             // the reply must be for the cell we fired at; anything else is ignored
             resolving = false;
             effects.cancelLaunch(launchId);
+            clock.resume();
             return;
         }
         myShots++;
@@ -242,41 +251,47 @@ public class NetGameScreen extends ScreenAdapter {
             if (sunk) {
                 shipsSunk++;
             }
-            setStatus(sunk ? "You sank a ship! Shoot again." : "Hit! Shoot again.", Palette.ACCENT);
-            timer = turnDuration;
+            setStatus(sunk ? "You sank a ship! Fire again!" : "Hit! Fire again!", Palette.ACCENT);
             if (myHits == TOTAL_HITS) {
                 finish(true);
+            } else {
+                clock.hit();
             }
         } else {
-            setStatus("Miss.", Palette.TEXT);
+            setStatus("Miss. " + players[1 - me] + "'s turn.", Palette.TEXT);
             myTurn = false;
-            timer = turnDuration;
+            clock.miss();
+            clock.startTurn();
         }
     }
 
     private void startMyTurn() {
         myTurn = true;
-        timer = turnDuration;
+        clock.startTurn();
     }
 
     private void updateTimer(float delta) {
-        timer -= delta;
-        if (timer <= 0) {
-            if (myTurn && !awaitingResult) {
-                session.connection.send("PASS");
-                myTurn = false;
-                setStatus("Out of time - turn passed.", Palette.DANGER);
-            }
-            timer = turnDuration;
+        if (!clock.tick(delta)) {
+            return;
+        }
+        if (myTurn) {
+            session.connection.send("PASS");
+            myTurn = false;
+            attackBoard.hideAim();
+            setStatus("Time's up - turn passed to " + players[1 - me] + ".", Palette.DANGER);
+            clock.startTurn();
+        } else {
+            // their game sends PASS when their clock runs out; ours just waits at 0
+            setStatus("Waiting for " + players[1 - me] + "...", Palette.MUTED);
         }
     }
 
     private boolean canShoot(int r, int c) {
-        return myTurn && !awaitingResult && !resolving && !gameOver && attack[r][c] == 0;
+        return myTurn && clock.canFire() && !awaitingResult && !resolving && !gameOver && attack[r][c] == 0;
     }
 
     private void fire(int r, int c) {
-        if (!canShoot(r, c)) return;
+        if (!canShoot(r, c) || !clock.fire()) return;
         awaitingResult = true;
         resolving = true;
         pendingRow = r;
@@ -330,6 +345,7 @@ public class NetGameScreen extends ScreenAdapter {
 
     private void finish(boolean iWon) {
         gameOver = true;
+        clock.gameOver();
         float[] accuracies = new float[2];
         float[] scores = new float[2];
         int opp = 1 - me;
@@ -392,7 +408,7 @@ public class NetGameScreen extends ScreenAdapter {
         Table panel = Hud.panel(skin);
         Hud.line(panel, skin, players[me] + " vs " + players[1 - me]).setColor(Palette.MUTED);
         Hud.gap(panel, SECTION_GAP);
-        timerLabel = Hud.stat(panel, skin, "Time");
+        timerBar = Hud.timer(panel, skin, "Time");
         Hud.gap(panel, SECTION_GAP);
         shotsLabel = Hud.stat(panel, skin, "Shots");
         scoreLabel = Hud.stat(panel, skin, "Hits");
@@ -411,8 +427,8 @@ public class NetGameScreen extends ScreenAdapter {
 
     private void updateLabels() {
         bannerLabel.setText(gameOver ? "Game over" : myTurn ? "Your turn" : players[1 - me] + "'s turn");
-        timerLabel.setText(Math.max(0, (int) Math.ceil(timer)) + "s");
-        timerLabel.setColor(timer < LOW_TIME_WARNING ? Palette.DANGER : Palette.TEXT);
+        timerBar.setCaption(myTurn ? "Your time" : players[1 - me] + "'s time");
+        timerBar.update(clock);
         shotsLabel.setText(String.valueOf(myShots));
         accuracyLabel.setText((myShots == 0 ? 0 : Math.round(myHits * 100f / myShots)) + "%");
         scoreLabel.setText(myHits + " / " + TOTAL_HITS);

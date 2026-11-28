@@ -102,12 +102,12 @@ public class GameOverScreen extends ScreenAdapter {
 
         Label player1NameLabel = new Label(players[0], skin, "title");
         Label player1AccuracyLabel = new Label("Accuracy: " + Math.round(accuracies[0]) + "%", skin);
-        Label player1ScoreLabel = new Label("Score: " + scores[0], skin);
+        Label player1ScoreLabel = new Label("Score: " + Math.round(scores[0]), skin);
 
 
         Label player2NameLabel = new Label(players[1], skin, "title");
         Label player2AccuracyLabel = new Label("Accuracy: " + Math.round(accuracies[1]) + "%", skin);
-        Label player2ScoreLabel = new Label("Score: " + scores[1], skin);
+        Label player2ScoreLabel = new Label("Score: " + Math.round(scores[1]), skin);
 
 
         Label winnerLabel = new Label("Winner", skin, "title");

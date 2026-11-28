@@ -28,6 +28,10 @@ public final class Palette {
     public static final Color MISS_CELL = new Color(0.02f, 0.11f, 0.27f, 0.72f);
     /** Highlight on the cell under the mouse. */
     public static final Color AIM = new Color(1f, 0.82f, 0.25f, 0.4f);
+    /** Empty part of the timer bar. */
+    public static final Color TRACK = new Color(0f, 0f, 0f, 0.45f);
+    /** Full-screen dimmer behind the "pass the computer" card. */
+    public static final Color SCRIM = new Color(0.01f, 0.04f, 0.1f, 0.9f);
     /** Tint for a ship that can't be placed where it is. */
     public static final Color INVALID_SHIP = new Color(1f, 0.3f, 0.3f, 1f);
 
