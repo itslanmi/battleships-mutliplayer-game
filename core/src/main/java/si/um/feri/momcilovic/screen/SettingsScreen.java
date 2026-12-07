@@ -16,15 +16,15 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FitViewport;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 
 public class SettingsScreen extends ScreenAdapter {
 
@@ -55,7 +55,7 @@ public class SettingsScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FitViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
+        viewport = new ExtendViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
         stage = new Stage(viewport, game.getBatch());
 
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
@@ -95,7 +95,6 @@ public class SettingsScreen extends ScreenAdapter {
         table.defaults().pad(20);
 
         TextureRegion backgroundRegion = gameplayAtlas.findRegion(RegionNames.BACKGROUND);
-        table.setBackground(new TextureRegionDrawable(backgroundRegion));
 
         Label titleLabel = new Label("Settings", skin, "title");
         table.add(titleLabel).colspan(2).center().padBottom(20).row();
@@ -127,10 +126,9 @@ public class SettingsScreen extends ScreenAdapter {
         table.add(backButton).colspan(2).center().padTop(20);
 
         table.center();
-        table.setFillParent(true);
         table.pack();
 
-        return table;
+        return Palette.onCard(skin, table, backgroundRegion);
     }
 
     private void savePreferences() {

@@ -6,37 +6,58 @@ import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureAtlas;
-import com.badlogic.gdx.scenes.scene2d.InputEvent;
-import com.badlogic.gdx.scenes.scene2d.Stage;
+import com.badlogic.gdx.scenes.scene2d.Group;
+import com.badlogic.gdx.scenes.scene2d.Touchable;
+import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Skin;
-import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
+import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
-import com.badlogic.gdx.utils.viewport.Viewport;
 
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
-import si.um.feri.momcilovic.config.GameConfig;
 import si.um.feri.momcilovic.config.GameSettings;
 import si.um.feri.momcilovic.model.Fleet;
+import si.um.feri.momcilovic.model.ShipType;
+import si.um.feri.momcilovic.model.TurnClock;
+import si.um.feri.momcilovic.ui.BattleEffects;
+import si.um.feri.momcilovic.ui.BoardLayout;
+import si.um.feri.momcilovic.ui.HandoverOverlay;
+import si.um.feri.momcilovic.ui.Hud;
+import si.um.feri.momcilovic.ui.Palette;
+import si.um.feri.momcilovic.ui.ScreenFrame;
+import si.um.feri.momcilovic.ui.TargetBoard;
+import si.um.feri.momcilovic.ui.TurnTimerBar;
 
-/** Hot-seat battle: both players share one PC and take turns firing at each other's fleet. */
+/**
+ * Hot-seat battle: both players share one PC. A hit lets you fire again with a fresh clock; a miss
+ * or running out of time passes the turn. Between turns a "pass the computer" card covers the board
+ * and the clock waits until the next player is ready.
+ */
 public class GameScreen extends ScreenAdapter {
 
-    /** Seconds the shot result stays on screen before the turn passes. */
-    private static final float RESULT_DELAY = 2f;
-    private static final float LOW_TIME_WARNING = 5f;
+    /** How long a miss / timeout stays on screen before the hand-over card. */
+    private static final float TURN_END_PAUSE = 1.4f;
+    /** Short beat after a hit's explosion before the clock runs again. */
+    private static final float HIT_PAUSE = 0.4f;
     private static final int WIN_BONUS = 1000;
+    private static final float MILLIS_PER_SECOND = 1000f;
+    private static final float SECTION_GAP = 24f;
+    /** Pause after the final explosion before the game-over screen. */
+    private static final float GAME_OVER_PAUSE = 1.5f;
+    private static final float HIT_SHAKE = 6f;
+    private static final float SINK_SHAKE = 12f;
+    private static final float SHAKE_TIME = 0.35f;
+    private static final float EXPLOSION_SCALE = 1f;
+    private static final float SINK_EXPLOSION_SCALE = 1.3f;
 
     private final MomcilovicBattleshipGame game;
     private final AssetManager assetManager;
 
-    private Viewport viewport;
-    private Stage stage;
+    private ScreenFrame frame;
 
     private Skin skin;
     private TextureAtlas gameplayAtlas;
@@ -50,18 +71,25 @@ public class GameScreen extends ScreenAdapter {
     private final int[] shots = new int[2];
     private final int[] hits = new int[2];
     private final float[] scores = new float[2];
-    private long turnStartTime;
-    /** One shot per turn: the board is locked from the shot until the turn passes. */
-    private boolean shotFired = false;
+    private TurnClock clock;
     private int winner = -1;
+    private boolean firstTurn = true;
+    private float gameOverDelay;
 
-    private Label playerNameLabel;
-    private Label timerLabel;
+    private BattleEffects effects;
+    /** Grid + cells + effects; this is what shakes on a hit. */
+    private Group boardLayer;
+    private Group fxLayer;
+
+    private Label bannerLabel;
+    private TurnTimerBar timerBar;
     private Label shotsLabel;
+    private Label hitsLabel;
     private Label accuracyLabel;
     private Label scoreLabel;
-    private float timer;
-    private float turnDuration;
+    private Label shipsLeftLabel;
+    private TargetBoard board;
+    private Label statusLabel;
 
     public GameScreen(MomcilovicBattleshipGame game, String[] playersNames, Fleet player1Fleet, Fleet player2Fleet) {
         this.game = game;
@@ -72,26 +100,26 @@ public class GameScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
-        stage = new Stage(viewport, game.getBatch());
-
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
         gameplayAtlas = assetManager.get(AssetDescriptors.GAMEPLAY);
         hitDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_HIT));
         missDrawable = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.GRID_MISS));
+        frame = new ScreenFrame(game.getBatch(), gameplayAtlas.findRegion(RegionNames.BACKGROUND));
+        effects = game.getEffects();
 
         Preferences prefs = Gdx.app.getPreferences(GameSettings.PREFS_NAME);
-        turnDuration = GameSettings.turnDurationSeconds(prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME));
-        timer = turnDuration;
-        turnStartTime = System.currentTimeMillis();
+        clock = new TurnClock(GameSettings.turnDurationSeconds(
+            prefs.getString(GameSettings.MOVE_TIME_KEY, GameSettings.DEFAULT_MOVE_TIME)));
 
         createUi();
-        Gdx.input.setInputProcessor(stage);
+        Gdx.input.setInputProcessor(frame.stage);
+        showHandover(players[current] + " fires first",
+            "Pass the computer to " + players[current] + ". " + players[1 - current] + ", no peeking!");
     }
 
     @Override
     public void resize(int width, int height) {
-        viewport.update(width, height, true);
+        frame.resize(width, height);
     }
 
     @Override
@@ -101,7 +129,7 @@ public class GameScreen extends ScreenAdapter {
 
     @Override
     public void dispose() {
-        stage.dispose();
+        frame.dispose();
     }
 
     @Override
@@ -109,15 +137,20 @@ public class GameScreen extends ScreenAdapter {
         ScreenUtils.clear(0f, 0f, 0f, 0f);
 
         if (winner >= 0) {
-            scores[winner] += WIN_BONUS;
-            game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
-            return;
+            gameOverDelay -= delta;
+            if (gameOverDelay <= 0) {
+                scores[winner] += WIN_BONUS;
+                game.setScreen(new GameOverScreen(game, players, new float[]{accuracy(0), accuracy(1)}, scores));
+                return;
+            }
+        } else if (clock.tick(delta)) {
+            board.hideAim();
+            setStatus("Time's up, " + players[current] + "!", Palette.DANGER);
+            later(TURN_END_PAUSE, this::endTurn);
         }
-
-        updateTimer(delta);
         updateUi();
-        stage.act(delta);
-        stage.draw();
+        frame.stage.act(delta);
+        frame.stage.draw();
     }
 
     private Fleet targetFleet() {
@@ -128,108 +161,221 @@ public class GameScreen extends ScreenAdapter {
         return shots[player] == 0 ? 0 : hits[player] * 100f / shots[player];
     }
 
-    private void updateTimer(float delta) {
-        timer -= delta;
-        if (timer <= 0) {
-            switchTurn();
-        }
+    /** Runs code after a delay on the stage root, so it survives board rebuilds. */
+    private void later(float seconds, Runnable task) {
+        frame.stage.addAction(Actions.delay(seconds, Actions.run(task)));
     }
 
-    private void switchTurn() {
-        current = 1 - current;
-        timer = turnDuration;
-        turnStartTime = System.currentTimeMillis();
-        shotFired = false;
-        stage.clear();
-        createUi();
-    }
+    // ------------------------------------------------------------ turn flow
 
-    private void fire(int row, int col, Image cell) {
-        if (shotFired || winner >= 0) {
+    private void endTurn() {
+        if (winner >= 0) {
             return;
         }
+        int next = 1 - current;
+        showHandover(players[next] + "'s turn",
+            "Pass the computer to " + players[next] + ". The clock starts when you are ready.");
+    }
+
+    private void showHandover(String title, String message) {
+        new HandoverOverlay(skin, title, message, this::startNextTurn).showOn(frame.stage);
+    }
+
+    /** Called when the player in front of the screen pressed "I'm ready". */
+    private void startNextTurn() {
+        if (!firstTurn) {
+            current = 1 - current;
+        }
+        firstTurn = false;
+        frame.content.clearChildren();
+        createUi();
+        clock.startTurn();
+        setStatus(players[current] + ", pick a target.", Palette.TEXT);
+    }
+
+    private boolean canShoot(int row, int col) {
+        return clock.canFire() && winner < 0 && !targetFleet().isShot(row, col);
+    }
+
+    /** Launches a shell at the cell; the result is resolved when it lands ({@link #impact}). */
+    private void fire(final int row, final int col) {
+        if (!canShoot(row, col) || !clock.fire()) {
+            return;
+        }
+        final float aimSeconds = clock.getElapsed();
+        setStatus("Firing at " + cellName(row, col) + "...", Palette.MUTED);
+        final long launchId = effects.launch();
+        fxLayer.addAction(Actions.delay(BattleEffects.FLIGHT_TIME, Actions.run(new Runnable() {
+            @Override
+            public void run() {
+                impact(row, col, launchId, aimSeconds);
+            }
+        })));
+    }
+
+    private void impact(int row, int col, long launchId, float aimSeconds) {
         Fleet.ShotResult result = targetFleet().receiveShot(row, col);
         if (!result.isValid()) {
-            return; // cell already opened: not a shot
+            return; // cannot happen: canShoot() checked the cell
         }
-        shotFired = true;
         shots[current]++;
-        cell.setDrawable(result.isHit() ? hitDrawable : missDrawable);
-        cell.getColor().a = 1;
-        if (result.isHit()) {
-            hits[current]++;
-            updateScore();
-            if (targetFleet().isDefeated()) {
-                winner = current;
-                return;
-            }
+        effects.impact(launchId, result.isHit());
+        board.revealAnimated(row, col, result.isHit());
+        float x = TargetBoard.centerX(col);
+        float y = TargetBoard.centerY(row);
+
+        if (!result.isHit()) {
+            effects.splash(fxLayer, x, y);
+            clock.miss();
+            setStatus(cellName(row, col) + ": miss.", Palette.TEXT);
+            later(TURN_END_PAUSE, this::endTurn);
+            return;
         }
-        timer = RESULT_DELAY;
+
+        hits[current]++;
+        updateScore(aimSeconds);
+        effects.explosion(fxLayer, x, y, EXPLOSION_SCALE);
+        float aftermath = 0f;
+        if (result == Fleet.ShotResult.SUNK) {
+            aftermath = sinkShip(targetFleet().shipAt(row, col));
+        } else {
+            BattleEffects.shake(boardLayer, HIT_SHAKE, SHAKE_TIME);
+        }
+        if (targetFleet().isDefeated()) {
+            clock.gameOver();
+            winner = current;
+            gameOverDelay = aftermath + GAME_OVER_PAUSE;
+            setStatus(players[current] + " sank the whole fleet!", Palette.ACCENT);
+            return;
+        }
+        setStatus(describeHit(result, row, col) + " Fire again!", Palette.ACCENT);
+        // the clock stays paused during the explosions, then refills for the bonus shot
+        later(aftermath + HIT_PAUSE, new Runnable() {
+            @Override
+            public void run() {
+                clock.hit();
+            }
+        });
+    }
+
+    /** Chain of explosions along the ship, a big shake, and the wreck shown on the board. @return seconds it takes */
+    private float sinkShip(Fleet.Ship ship) {
+        for (int k = 0; k < ship.size; k++) {
+            final float x = TargetBoard.centerX(ship.cellCol(k));
+            final float y = TargetBoard.centerY(ship.cellRow(k));
+            fxLayer.addAction(Actions.delay(k * BattleEffects.SINK_STEP, Actions.run(new Runnable() {
+                @Override
+                public void run() {
+                    effects.explosion(fxLayer, x, y, SINK_EXPLOSION_SCALE);
+                }
+            })));
+        }
+        BattleEffects.shake(boardLayer, SINK_SHAKE, SHAKE_TIME + ship.size * BattleEffects.SINK_STEP);
+        board.addWreck(shipImage(ship), true);
+        return ship.size * BattleEffects.SINK_STEP;
+    }
+
+    private Image shipImage(Fleet.Ship ship) {
+        Image image = new Image(gameplayAtlas.findRegion(ship.region));
+        image.setPosition(BoardLayout.shipX(ship.col), BoardLayout.shipY(ship.row, ship.horizontal));
+        image.setRotation(BoardLayout.shipRotation(ship.horizontal));
+        return image;
+    }
+
+    private static String cellName(int row, int col) {
+        return "" + (char) ('A' + row) + (col + 1);
+    }
+
+    private String describeHit(Fleet.ShotResult result, int row, int col) {
+        String cell = cellName(row, col);
+        if (result == Fleet.ShotResult.SUNK) {
+            ShipType type = ShipType.fromRegion(targetFleet().shipAt(row, col).region);
+            return cell + ": you sank the " + (type != null ? type.displayName : "ship") + "!";
+        }
+        return cell + ": hit!";
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private void setStatus(String text, Color color) {
+        statusLabel.setText(text);
+        statusLabel.setColor(color);
     }
 
     private void updateUi() {
-        playerNameLabel.setText(players[current]);
-        timerLabel.setText("Time: " + Math.max(0, (int) Math.ceil(timer)) + "s");
-        timerLabel.setColor(timer < LOW_TIME_WARNING ? Color.RED : Color.WHITE);
-        shotsLabel.setText("Shots: \n" + shots[current]);
-        accuracyLabel.setText("Accuracy: \n" + Math.round(accuracy(current)) + "%");
-        scoreLabel.setText("Score: \n" + Math.round(scores[current]));
+        timerBar.update(clock);
+        shotsLabel.setText(String.valueOf(shots[current]));
+        hitsLabel.setText(hits[current] + " / " + ShipType.totalCells());
+        accuracyLabel.setText(Math.round(accuracy(current)) + "%");
+        scoreLabel.setText(String.valueOf(Math.round(scores[current])));
+        shipsLeftLabel.setText(targetFleet().getRemainingShips() + " / " + ShipType.values().length);
     }
 
     private void createUi() {
-        Image backgroundImage = new Image(gameplayAtlas.findRegion(RegionNames.BACKGROUND));
-        backgroundImage.setFillParent(true);
-        stage.addActor(backgroundImage);
-
+        boardLayer = new Group();
+        frame.content.addActor(boardLayer);
         Image gridImage = new Image(gameplayAtlas.findRegion(RegionNames.GRID));
-        gridImage.setPosition(4 * GameConfig.CELL_SIZE, 2 * GameConfig.CELL_SIZE);
-        stage.addActor(gridImage);
+        gridImage.setPosition(BoardLayout.GRID_X, BoardLayout.GRID_Y);
+        boardLayer.addActor(gridImage);
 
+        board = new TargetBoard(skin, hitDrawable, missDrawable, new TargetBoard.Listener() {
+            @Override
+            public boolean canShoot(int row, int col) {
+                return GameScreen.this.canShoot(row, col);
+            }
+
+            @Override
+            public void shoot(int row, int col) {
+                fire(row, col);
+            }
+        });
         Fleet target = targetFleet();
         for (int i = 0; i < Fleet.BOARD_SIZE; i++) {
             for (int j = 0; j < Fleet.BOARD_SIZE; j++) {
-                boolean opened = target.isShot(i, j);
-                final Image cell = new Image(target.shipAt(i, j) != null ? hitDrawable : missDrawable);
-                cell.setPosition((5 + j) * GameConfig.CELL_SIZE, (11 - i) * GameConfig.CELL_SIZE);
-                cell.getColor().a = opened ? 1 : 0; // invisible cells still receive clicks
-                final int row = i;
-                final int col = j;
-                cell.addListener(new ClickListener() {
-                    @Override
-                    public void clicked(InputEvent event, float x, float y) {
-                        fire(row, col, cell);
-                    }
-                });
-                stage.addActor(cell);
+                if (target.isShot(i, j)) {
+                    board.reveal(i, j, target.shipAt(i, j) != null);
+                }
             }
         }
+        for (Fleet.Ship ship : target.getShips()) {
+            if (ship.isSunk()) {
+                board.addWreck(shipImage(ship), false);
+            }
+        }
+        boardLayer.addActor(board);
+        fxLayer = new Group();
+        fxLayer.setTouchable(Touchable.disabled);
+        boardLayer.addActor(fxLayer);
 
-        playerNameLabel = new Label(players[current], skin, "title");
-        playerNameLabel.setPosition(10 * GameConfig.CELL_SIZE, GameConfig.HUD_HEIGHT - GameConfig.CELL_SIZE - 10);
-        stage.addActor(playerNameLabel);
+        Table banner = new Table();
+        bannerLabel = Hud.banner(skin, banner);
+        bannerLabel.setText(players[current] + "'s turn");
+        frame.content.addActor(banner);
 
-        timerLabel = new Label("", skin);
-        timerLabel.setPosition(GameConfig.CELL_SIZE, 11 * GameConfig.CELL_SIZE);
-        stage.addActor(timerLabel);
+        Table panel = Hud.panel(skin);
+        timerBar = Hud.timer(panel, skin, "Time");
+        Hud.gap(panel, SECTION_GAP);
+        shotsLabel = Hud.stat(panel, skin, "Shots");
+        hitsLabel = Hud.stat(panel, skin, "Hits");
+        accuracyLabel = Hud.stat(panel, skin, "Accuracy");
+        scoreLabel = Hud.stat(panel, skin, "Score");
+        Hud.gap(panel, SECTION_GAP);
+        shipsLeftLabel = Hud.stat(panel, skin, "Ships left");
+        Hud.line(panel, skin, "Opponent: " + players[1 - current]).setColor(Palette.MUTED);
+        Hud.gap(panel, SECTION_GAP);
+        Hud.line(panel, skin, "Hit = fire again. Miss or time out = turn passes.").setColor(Palette.MUTED);
+        frame.content.addActor(panel);
 
-        shotsLabel = new Label("", skin);
-        shotsLabel.setPosition(GameConfig.CELL_SIZE, 9 * GameConfig.CELL_SIZE);
-        stage.addActor(shotsLabel);
-
-        accuracyLabel = new Label("", skin);
-        accuracyLabel.setPosition(GameConfig.CELL_SIZE, 7 * GameConfig.CELL_SIZE);
-        stage.addActor(accuracyLabel);
-
-        scoreLabel = new Label("", skin);
-        scoreLabel.setPosition(GameConfig.CELL_SIZE, 5 * GameConfig.CELL_SIZE);
-        stage.addActor(scoreLabel);
+        statusLabel = Hud.status(skin);
+        frame.content.addActor(statusLabel);
 
         updateUi();
     }
 
-    private void updateScore() {
-        long timeTaken = System.currentTimeMillis() - turnStartTime;
-        float score = (turnDuration * 1000 - timeTaken) * (accuracy(current) / 1000.0f);
+    /** Faster, more accurate shots score more; same formula as before, per shot. */
+    private void updateScore(float aimSeconds) {
+        float timeTakenMillis = aimSeconds * MILLIS_PER_SECOND;
+        float score = (clock.getDuration() * MILLIS_PER_SECOND - timeTakenMillis) * (accuracy(current) / 1000.0f);
         scores[current] += Math.max(0, Math.round(score));
     }
 }

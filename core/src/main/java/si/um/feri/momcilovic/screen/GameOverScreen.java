@@ -12,15 +12,15 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
-import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FillViewport;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
 import si.um.feri.momcilovic.MomcilovicBattleshipGame;
 import si.um.feri.momcilovic.assets.AssetDescriptors;
 import si.um.feri.momcilovic.assets.RegionNames;
 import si.um.feri.momcilovic.config.GameConfig;
+import si.um.feri.momcilovic.ui.Palette;
 
 public class GameOverScreen extends ScreenAdapter {
 
@@ -56,7 +56,7 @@ public class GameOverScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        viewport = new FillViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
+        viewport = new ExtendViewport(GameConfig.HUD_WIDTH, GameConfig.HUD_HEIGHT);
         stage = new Stage(viewport, game.getBatch());
 
         skin = assetManager.get(AssetDescriptors.UI_SKIN);
@@ -95,8 +95,6 @@ public class GameOverScreen extends ScreenAdapter {
         Table table = new Table();
         table.defaults().pad(20);
 
-        TextureRegionDrawable backgroundRegion = new TextureRegionDrawable(gameplayAtlas.findRegion(RegionNames.BACKGROUND));
-        table.setBackground(backgroundRegion);
 
 
         int winnerIndex = lan ? lanWinner : (scores[0] > scores[1] ? 0 : 1);
@@ -104,12 +102,12 @@ public class GameOverScreen extends ScreenAdapter {
 
         Label player1NameLabel = new Label(players[0], skin, "title");
         Label player1AccuracyLabel = new Label("Accuracy: " + Math.round(accuracies[0]) + "%", skin);
-        Label player1ScoreLabel = new Label("Score: " + scores[0], skin);
+        Label player1ScoreLabel = new Label("Score: " + Math.round(scores[0]), skin);
 
 
         Label player2NameLabel = new Label(players[1], skin, "title");
         Label player2AccuracyLabel = new Label("Accuracy: " + Math.round(accuracies[1]) + "%", skin);
-        Label player2ScoreLabel = new Label("Score: " + scores[1], skin);
+        Label player2ScoreLabel = new Label("Score: " + Math.round(scores[1]), skin);
 
 
         Label winnerLabel = new Label("Winner", skin, "title");
@@ -159,9 +157,8 @@ public class GameOverScreen extends ScreenAdapter {
         table.row();
         table.add(mainMenuButton).colspan(2).center().padTop(10);
 
-        table.setFillParent(true);
         table.pack();
 
-        return table;
+        return Palette.onCard(skin, table, gameplayAtlas.findRegion(RegionNames.BACKGROUND));
     }
 }
